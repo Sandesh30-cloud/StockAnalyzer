@@ -1,27 +1,33 @@
 import argparse
 import json
 
-import yfinance as yf
-
 from main import (
+    PROVIDER_ERRORS,
     aggregate_news_sentiment,
     analyze_news_articles,
+    balance_for,
     build_ai_analysis,
     build_recommendation_payload,
     extract_yahoo_news_articles,
-    get_one_year_history,
+    quote_info,
     safe_get,
+    year_for,
 )
 
 
 def analyze_symbol(symbol: str) -> dict:
-    ticker = yf.Ticker(symbol)
-    info = ticker.info
-    balance_sheet = ticker.balance_sheet
-    hist = get_one_year_history(ticker)
+    try:
+        info = quote_info(symbol)
+        balance_sheet = balance_for(symbol)
+        hist = year_for(symbol)
+    except PROVIDER_ERRORS:
+        return {"symbol": symbol, "error": "Market data unavailable."}
 
     recommendation = build_recommendation_payload(symbol, info, balance_sheet, hist)
-    articles = analyze_news_articles(extract_yahoo_news_articles(symbol, 5))
+    try:
+        articles = analyze_news_articles(extract_yahoo_news_articles(symbol, 5))
+    except PROVIDER_ERRORS:
+        articles = []
     news_summary = aggregate_news_sentiment(articles)
     ai_analysis = build_ai_analysis(
         recommendation,

@@ -4,6 +4,9 @@ Version: 0.1.0
 Summary: Stock Comparison & Analysis Platform Backend
 Requires-Python: >=3.12
 Requires-Dist: fastapi[standard]>=0.128.1
-Requires-Dist: yfinance>=0.2.40
+Requires-Dist: yfinance>=0.2.65
+Requires-Dist: cachetools>=6.0
+Requires-Dist: curl-cffi>=0.7
+Requires-Dist: lxml>=5
 Requires-Dist: pandas>=2.2.0
 Requires-Dist: numpy>=1.26.0

@@ -1,58 +1,50 @@
 'use client'
 
-import Link from 'next/link'
-import { BarChart3 } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
+import { popular } from '@/features/market/quotes'
+import { StockLogo } from '@/features/market/stock-logo'
+import { useWatchlist } from '@/hooks/use-watchlist'
 
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { useWatchlist } from '@/providers/watchlist-provider'
-
-interface WatchlistGuardProps {
+export function WatchlistGuard({ children, minStocks = 1 }: {
   children: (symbols: string[]) => React.ReactNode
   minStocks?: number
-  message?: string
-}
+}) {
+  const { activeSymbol, selectedStocks, removeStock, addStock, setSearchOpen, maxStocks } = useWatchlist()
+  const preview = !selectedStocks.length && minStocks === 1
+  const symbols = preview ? [activeSymbol] : selectedStocks
+  const suggestions = [...new Set([activeSymbol, 'XAUUSD', 'USOIL', 'EURUSD', ...Object.keys(popular)])].filter(symbol => !symbols.includes(symbol))
 
-export function WatchlistGuard({
-  children,
-  minStocks = 1,
-  message = 'Add stocks to your watchlist before using this section.',
-}: WatchlistGuardProps) {
-  const { selectedStocks, isReady } = useWatchlist()
-
-  if (!isReady) {
-    return (
-      <Card>
-        <CardContent className="py-12 text-center text-muted-foreground">
-          Loading watchlist...
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (selectedStocks.length < minStocks) {
-    return (
-      <Card className="border-dashed">
-        <CardContent className="flex flex-col items-center justify-center gap-4 py-14 text-center">
-          <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10 ring-1 ring-primary/20">
-            <BarChart3 className="size-7 text-primary" />
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {symbols.map(symbol => (
+          <div key={symbol} className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card pr-2 pl-3 text-sm font-medium">
+            <StockLogo symbol={symbol} className="size-6" />{symbol}
+            {preview ? (
+              <button aria-label={`Add ${symbol} to watchlist`} onClick={() => addStock(symbol)} className="icon-button size-6"><Plus size={15} /></button>
+            ) : (
+              <button aria-label={`Remove ${symbol}`} onClick={() => removeStock(symbol)} className="icon-button size-6"><X size={15} /></button>
+            )}
           </div>
-          <div className="space-y-2">
-            <h3 className="text-xl font-semibold">Watchlist required</h3>
-            <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
-              {message}
-            </p>
+        ))}
+        {symbols.length < maxStocks && (
+          <button className="flex h-10 items-center gap-2 rounded-lg border border-dashed px-3 text-sm font-medium text-primary hover:bg-accent" onClick={() => setSearchOpen(true)}>
+            <Plus size={16} />Add to watchlist
+          </button>
+        )}
+      </div>
+      {symbols.length >= minStocks ? children(symbols) : (
+        <div className="panel flex flex-col items-center gap-4 px-4 py-12 text-center">
+          <h2 className="text-lg font-medium">{symbols.length ? 'Add another symbol to compare' : 'Choose two or more symbols to compare'}</h2>
+          <div className="flex flex-wrap justify-center gap-2">
+            {suggestions.slice(0, 5).map(symbol => (
+              <button className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-muted" key={symbol} onClick={() => addStock(symbol)}>
+                <StockLogo symbol={symbol} className="size-6" />{symbol}<Plus size={15} />
+              </button>
+            ))}
           </div>
-          <Button 
-            onClick={() => window.location.href = '/search'}
-            className="px-6 py-2"
-          >
-            Go to Search
-          </Button>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  return <>{children(selectedStocks)}</>
+        </div>
+      )}
+    </>
+  )
 }

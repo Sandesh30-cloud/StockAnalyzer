@@ -1,436 +1,124 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  AlertTriangle, 
-  CheckCircle, 
-  XCircle,
-  MinusCircle,
-  BarChart3,
-  Newspaper,
-  BrainCircuit
-} from 'lucide-react'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import Link from 'next/link'
+import { forex, formatQuote } from '@/features/market/quotes'
+import { CircleCheck, CircleMinus, CircleAlert } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { DataError } from '@/components/ui/data-error'
 import { Skeleton } from '@/components/ui/skeleton'
-import { cn } from '@/lib/utils'
-import SpotlightCard from '@/components/animations/SpotlightCard'
-import ShinyText from '@/components/animations/ShinyText'
-import CountUp from '@/components/animations/CountUp'
+import { useWatchlist } from '@/hooks/use-watchlist'
 import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
-import type {
-  AIAnalysisData,
-  NewsAnalysisData,
-  RecommendationData,
-} from '@/types/recommendation'
+import { formatValue, percent } from '@/lib/format/currency'
+import type { AIAnalysisData, RecommendationData } from '@/types/recommendation'
+import type { NewsAnalysisResponse } from '@/types/news'
 
-interface RecommendationProps {
-  symbols: string[]
+function ViewBadge({ value }: { value: string }) {
+  const view = value.toUpperCase()
+  const variant = view.includes('BUY') ? 'success' : view.includes('SELL') ? 'destructive' : 'warning'
+  return <Badge variant={variant}>{value}</Badge>
 }
 
-const fetcher = swrFetcher
-
-const getRecommendationColor = (recommendation: string) => {
-  switch (recommendation) {
-    case 'Strong Buy':
-      return 'bg-success text-success-foreground'
-    case 'Buy':
-      return 'bg-success/80 text-success-foreground'
-    case 'Hold':
-      return 'bg-warning text-warning-foreground'
-    case 'Sell':
-      return 'bg-destructive/80 text-destructive-foreground'
-    case 'Strong Sell':
-      return 'bg-destructive text-destructive-foreground'
-    default:
-      return 'bg-muted text-muted-foreground'
-  }
-}
-
-const getSignalIcon = (type: string) => {
-  switch (type) {
-    case 'positive':
-      return <CheckCircle className="size-4 text-success" />
-    case 'negative':
-      return <XCircle className="size-4 text-destructive" />
-    case 'warning':
-      return <AlertTriangle className="size-4 text-warning" />
-    default:
-      return <MinusCircle className="size-4 text-muted-foreground" />
-  }
-}
-
-function MetricCard({ label, value, format }: { label: string; value: number | null; format?: (v: number) => string }) {
-  const formatValue = format || ((v: number) => v.toFixed(2))
-  
+function Outlook({ title, analysis }: { title: string; analysis: RecommendationData['longTerm'] }) {
   return (
-    <div className="bg-muted/50 rounded-xl p-4 border border-border/50">
-      <p className="text-xs text-muted-foreground font-medium">{label}</p>
-      <p className="font-mono font-semibold mt-1 tabular-nums">
-        {value !== null ? formatValue(value) : 'N/A'}
-      </p>
-    </div>
+    <section className="panel space-y-4 p-5 sm:p-6">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-semibold">{title}</h2>
+        {analysis.signals.length > 0 && <ViewBadge value={analysis.recommendation} />}
+      </div>
+      {analysis.signals.length === 0 && <p className="text-sm text-muted-foreground">No signals available.</p>}
+      {analysis.signals.map(({ type, message }) => (
+        <div key={message} className="flex gap-2.5 text-sm leading-relaxed text-muted-foreground">
+          {type === 'positive' ? <CircleCheck className="mt-1 size-4 shrink-0 text-success" /> :
+            type === 'negative' ? <CircleAlert className="mt-1 size-4 shrink-0 text-destructive" /> :
+              <CircleMinus className="mt-1 size-4 shrink-0" />}
+          {message}
+        </div>
+      ))}
+    </section>
   )
 }
 
-function getTrendLabel(metrics: RecommendationData['metrics'] | undefined) {
-  if (!metrics) return 'Sideways'
-
-  const { priceChange1m, priceChange3m, movingAverageSignal } = metrics
+function newsTrend(metrics: RecommendationData['metrics']) {
+  const { movingAverageSignal, priceChange1m, priceChange3m } = metrics
   if (movingAverageSignal === 'Bullish') return 'Uptrend'
   if (movingAverageSignal === 'Bearish') return 'Downtrend'
-
-  if (
-    typeof priceChange1m === 'number' &&
-    typeof priceChange3m === 'number' &&
-    priceChange1m > 0 &&
-    priceChange3m > 0
-  ) {
-    return 'Uptrend'
-  }
-
-  if (
-    typeof priceChange1m === 'number' &&
-    typeof priceChange3m === 'number' &&
-    priceChange1m < 0 &&
-    priceChange3m < 0
-  ) {
-    return 'Downtrend'
-  }
-
+  if (priceChange1m == null || priceChange3m == null) return 'Unavailable'
+  if (priceChange1m > 0 && priceChange3m > 0) return 'Uptrend'
+  if (priceChange1m < 0 && priceChange3m < 0) return 'Downtrend'
   return 'Sideways'
 }
 
-function getNewsDrivenAction(
-  sentiment: NewsAnalysisData['overallSentiment'],
-  trend: ReturnType<typeof getTrendLabel>,
-) {
-  if (sentiment === 'Positive' && trend === 'Uptrend') {
-    return 'BUY'
-  }
+export function Recommendation() {
+  const { activeSymbol } = useWatchlist()
+  const options = { refreshInterval: 60_000 }
+  const { data, error, isLoading, mutate } = useSWR<RecommendationData>(endpoints.recommendation(activeSymbol), swrFetcher, options)
+  const news = useSWR<NewsAnalysisResponse>(endpoints.newsAnalysis(activeSymbol), swrFetcher, options)
+  const summary = useSWR<AIAnalysisData>(endpoints.aiAnalysis(activeSymbol), swrFetcher, options)
 
-  if (sentiment === 'Negative' && trend === 'Downtrend') {
-    return 'SELL'
-  }
-
-  return 'HOLD'
-}
-
-function getActionVariant(action: 'BUY' | 'SELL' | 'HOLD') {
-  if (action === 'BUY') return 'success'
-  if (action === 'SELL') return 'destructive'
-  return 'warning'
-}
-
-function buildSignalExplanation(
-  stockName: string,
-  sentiment: NewsAnalysisData['overallSentiment'],
-  trend: ReturnType<typeof getTrendLabel>,
-  action: 'BUY' | 'SELL' | 'HOLD',
-  articleCount: number,
-) {
-  if (articleCount === 0) {
-    return `No recent articles were available for ${stockName}, so the signal stays ${action} until news sentiment is available.`
-  }
-
-  if (action === 'BUY') {
-    return `Based on recent positive news and an upward trend, ${stockName} is a BUY.`
-  }
-
-  if (action === 'SELL') {
-    return `Based on recent negative news and a downward trend, ${stockName} is a SELL.`
-  }
-
-  return `${stockName} is a HOLD because the recent ${sentiment.toLowerCase()} news flow does not align with a clear ${trend.toLowerCase()} confirmation.`
-}
-
-export function Recommendation({ symbols }: RecommendationProps) {
-  const [selectedSymbol, setSelectedSymbol] = useState(symbols[0] || '')
-
-  useEffect(() => {
-    if (symbols.length > 0 && !symbols.includes(selectedSymbol)) {
-      setSelectedSymbol(symbols[0])
-    }
-  }, [selectedSymbol, symbols])
-
-  const { data, isLoading } = useSWR<RecommendationData>(
-    selectedSymbol ? endpoints.recommendation(selectedSymbol) : null,
-    fetcher,
-    { revalidateOnFocus: false, refreshInterval: 60000 }
-  )
-  const { data: newsData } = useSWR<NewsAnalysisData>(
-    selectedSymbol ? endpoints.newsAnalysis(selectedSymbol) : null,
-    fetcher,
-    { revalidateOnFocus: false, refreshInterval: 60000 }
-  )
-  const { data: aiData, isLoading: isAiLoading } = useSWR<AIAnalysisData>(
-    selectedSymbol ? endpoints.aiAnalysis(selectedSymbol) : null,
-    fetcher,
-    { revalidateOnFocus: false, refreshInterval: 60000 }
-  )
-
-  const trend = useMemo(() => getTrendLabel(data?.metrics), [data?.metrics])
-  const overallSentiment = newsData?.overallSentiment ?? 'Neutral'
-  const signalAction = getNewsDrivenAction(overallSentiment, trend)
-  const signalExplanation = buildSignalExplanation(
-    data?.name || selectedSymbol,
-    overallSentiment,
-    trend,
-    signalAction,
-    newsData?.articles?.length ?? 0,
-  )
-
-  if (symbols.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <p className="text-muted-foreground">
-            Select stocks to view recommendations
-          </p>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Smart Recommendations</CardTitle>
-          <CardDescription>Loading analysis...</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </div>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (data?.error) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <p className="text-destructive">{data.error}</p>
-        </CardContent>
-      </Card>
-    )
-  }
+  if (isLoading) return <Skeleton className="h-80" />
+  if (error || !data) return <DataError error={error || 'Analysis unavailable.'} retry={() => mutate()} />
+  const { metrics, longTerm, shortTerm } = data
+  const trend = newsTrend(metrics)
+  const sentiment = news.data?.overallSentiment
+  const action = trend === 'Uptrend' && sentiment === 'Positive' ? 'Buy'
+    : trend === 'Downtrend' && sentiment === 'Negative' ? 'Sell' : 'Hold'
+  const values = [
+    ['P/E ratio', formatValue(metrics.pe)], ['Forward P/E', formatValue(metrics.forwardPE)],
+    ['Return on equity', formatValue(metrics.roe, '%')], ['Debt / equity', formatValue(metrics.debtToEquity)],
+    ['Beta', formatValue(metrics.beta)], ['SMA 20', formatQuote(activeSymbol, metrics.sma20)],
+    ['SMA 50', formatQuote(activeSymbol, metrics.sma50)], ['1M change', percent(metrics.priceChange1m)],
+    ['3M change', percent(metrics.priceChange3m)], ['Volume trend', percent(metrics.volumeTrend)],
+    ['Dividend yield', formatValue(metrics.dividendYield == null ? null : metrics.dividendYield * 100, '%')],
+    ['Moving averages', metrics.movingAverageSignal],
+  ]
+  const analysis = summary.data
+  const market = Object.hasOwn(forex, activeSymbol)
 
   return (
-    <SpotlightCard className="p-0" spotlightColor="rgba(52, 211, 153, 0.1)">
-      <Card className="border-0 bg-transparent shadow-none">
-        <CardHeader>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <BarChart3 className="size-5" />
-                <ShinyText
-                  text="Smart Recommendations"
-                  speed={3}
-                  color="oklch(0.96 0.01 250)"
-                  shineColor="oklch(0.75 0.18 165)"
-                />
-              </CardTitle>
-            <CardDescription>
-              AI-powered investment insights for {data?.name || selectedSymbol}
-            </CardDescription>
-          </div>
-          <Select value={selectedSymbol} onValueChange={setSelectedSymbol}>
-            <SelectTrigger className="w-[120px]">
-              <SelectValue placeholder="Select stock" />
-            </SelectTrigger>
-            <SelectContent>
-              {symbols.map((symbol) => (
-                <SelectItem key={symbol} value={symbol}>
-                  {symbol}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SpotlightCard className="p-5" spotlightColor="rgba(52, 211, 153, 0.08)">
-          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <BrainCircuit className="size-4 text-primary" />
-                <h4 className="font-medium">From AI Engine</h4>
-              </div>
-              {isAiLoading ? (
-                <div className="space-y-2 pt-2">
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-[90%]" />
-                  <Skeleton className="h-4 w-[78%]" />
-                </div>
-              ) : aiData?.summary ? (
-                <div className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
-                  {aiData.summary}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {aiData?.error || 'AI analysis is not available right now.'}
-                </p>
-              )}
-            </div>
-            {aiData?.view && (
-              <div className="flex flex-col items-end gap-2">
-                <Badge className="text-sm px-3 py-1" variant={getActionVariant(aiData.view)}>
-                  {aiData.view}
-                </Badge>
-                {typeof aiData.score === 'number' && (
-                  <Badge variant="outline">
-                    Score: <CountUp to={aiData.score} duration={1.5} className="font-mono" />/100
-                  </Badge>
-                )}
-                {typeof aiData.confidence === 'number' && (
-                  <Badge variant="outline">
-                    Confidence: <CountUp to={aiData.confidence} duration={1.2} className="font-mono" />%
-                  </Badge>
-                )}
-              </div>
-            )}
-          </div>
-        </SpotlightCard>
-
-        <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5">
-          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Newspaper className="size-4 text-primary" />
-                <h4 className="font-medium">News-Adjusted Signal</h4>
-              </div>
-              <p className="text-sm text-muted-foreground">{signalExplanation}</p>
-            </div>
-            <Badge className="text-sm px-3 py-1" variant={getActionVariant(signalAction)}>
-              {signalAction}
-            </Badge>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Badge variant={overallSentiment === 'Positive' ? 'success' : overallSentiment === 'Negative' ? 'destructive' : 'warning'}>
-              Sentiment: {overallSentiment}
-            </Badge>
-            <Badge variant="outline">Trend: {trend}</Badge>
-            <Badge
-              variant={
-                data?.metrics?.movingAverageSignal === 'Bullish'
-                  ? 'success'
-                  : data?.metrics?.movingAverageSignal === 'Bearish'
-                    ? 'destructive'
-                    : 'warning'
-              }
-            >
-              MA Signal: {data?.metrics?.movingAverageSignal ?? 'Neutral'}
-            </Badge>
-            <Badge variant="outline">Articles: {newsData?.articles?.length ?? 0}</Badge>
-          </div>
-          {newsData?.error && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              News sentiment unavailable: {newsData.error}
-            </p>
+    <div className="space-y-5">
+      <div className="panel space-y-4 p-5 sm:p-6">
+        <h2 className="flex flex-wrap items-center gap-3 text-lg font-semibold">{data.name}
+          {analysis?.view && <ViewBadge value={analysis.view} />}
+        </h2>
+        {summary.isLoading ? <Skeleton className="h-16" /> : summary.error ?
+          <DataError error={summary.error} retry={() => summary.mutate()} /> :
+          analysis && (
+            <>
+              <p className="text-sm text-muted-foreground">Model score <strong className="text-foreground">{analysis.score}/100</strong> · Confidence <strong className="text-foreground">{analysis.confidence}%</strong></p>
+              <p className="text-sm leading-relaxed">{[...analysis.bullishFactors, ...analysis.bearishFactors].join('. ') || 'No strong drivers identified.'}</p>
+              <p className="text-xs text-muted-foreground">
+                {market ? 'These signals use price trends and related news.' : 'These signals use valuation, profitability, momentum and news.'}
+                {' '}Confidence reflects the rule score. It does not estimate the probability of a profit.
+              </p>
+              <Link href="/forecast" className="inline-block text-sm font-medium text-primary">Test the {activeSymbol} return forecast →</Link>
+            </>
           )}
-        </div>
-
-        {/* Recommendation Badges */}
-        <div className="grid gap-4 md:grid-cols-2">
-          {/* Long Term */}
-          <div className="border border-border/50 rounded-xl p-5 bg-card">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="size-5 text-muted-foreground" />
-                <h4 className="font-medium">Long-Term Outlook</h4>
-              </div>
-              <Badge className={cn("text-sm px-3 py-1", getRecommendationColor(data?.longTerm?.recommendation || ''))}>
-                {data?.longTerm?.recommendation || 'N/A'}
-              </Badge>
+      </div>
+      <div className={market ? 'grid' : 'grid gap-5 md:grid-cols-2'}>
+        {!market && <Outlook title="Long-term outlook" analysis={longTerm} />}
+        <Outlook title="Short-term outlook" analysis={shortTerm} />
+      </div>
+      <div className="panel space-y-3 p-5 sm:p-6">
+        <h2 className="font-semibold">News and price trend</h2>
+        {news.isLoading ? <Skeleton className="h-8" /> : news.error ?
+          <DataError error={news.error} retry={() => news.mutate()} /> :
+          news.data?.articles.length && trend !== 'Unavailable' ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <ViewBadge value={action} />
+              {sentiment} sentiment across {news.data.articles.length} articles · {trend}
             </div>
-            <div className="space-y-2">
-              {data?.longTerm?.signals?.map((signal, index) => (
-                <div key={index} className="flex items-start gap-2 text-sm">
-                  {getSignalIcon(signal.type)}
-                  <span className="text-muted-foreground">{signal.message}</span>
-                </div>
-              ))}
-              {(!data?.longTerm?.signals || data.longTerm.signals.length === 0) && (
-                <p className="text-sm text-muted-foreground">No signals available</p>
-              )}
-            </div>
+          ) : <p className="text-sm text-muted-foreground">Insufficient news or price history for a combined signal.</p>}
+      </div>
+      <dl className="panel grid grid-cols-2 gap-6 p-5 sm:grid-cols-3 sm:p-6 xl:grid-cols-4">
+        {values.filter(([, value]) => !market || value !== '—').map(([title, value]) => (
+          <div key={title}>
+            <dt className="text-sm text-muted-foreground">{title}</dt>
+            <dd className="mt-1 font-medium">{value}</dd>
           </div>
-
-          {/* Short Term */}
-          <div className="border border-border/50 rounded-xl p-5 bg-card">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <TrendingDown className="size-5 text-muted-foreground" />
-                <h4 className="font-medium">Short-Term Outlook</h4>
-              </div>
-              <Badge className={cn("text-sm px-3 py-1", getRecommendationColor(data?.shortTerm?.recommendation || ''))}>
-                {data?.shortTerm?.recommendation || 'N/A'}
-              </Badge>
-            </div>
-            <div className="space-y-2">
-              {data?.shortTerm?.signals?.map((signal, index) => (
-                <div key={index} className="flex items-start gap-2 text-sm">
-                  {getSignalIcon(signal.type)}
-                  <span className="text-muted-foreground">{signal.message}</span>
-                </div>
-              ))}
-              {(!data?.shortTerm?.signals || data.shortTerm.signals.length === 0) && (
-                <p className="text-sm text-muted-foreground">No signals available</p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Key Metrics Grid */}
-        <div>
-          <h4 className="font-medium mb-3">Key Metrics</h4>
-          <div className="grid grid-cols-3 gap-3 md:grid-cols-5">
-            <MetricCard label="P/E Ratio" value={data?.metrics?.pe ?? null} />
-            <MetricCard label="Forward P/E" value={data?.metrics?.forwardPE ?? null} />
-            <MetricCard label="ROE" value={data?.metrics?.roe ?? null} format={(v) => `${v.toFixed(1)}%`} />
-            <MetricCard label="D/E Ratio" value={data?.metrics?.debtToEquity ?? null} />
-            <MetricCard label="Beta" value={data?.metrics?.beta ?? null} />
-            <MetricCard label="SMA 20" value={data?.metrics?.sma20 ?? null} />
-            <MetricCard label="SMA 50" value={data?.metrics?.sma50 ?? null} />
-            <MetricCard 
-              label="1M Change" 
-              value={data?.metrics?.priceChange1m ?? null} 
-              format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`} 
-            />
-            <MetricCard 
-              label="3M Change" 
-              value={data?.metrics?.priceChange3m ?? null} 
-              format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`} 
-            />
-            <MetricCard 
-              label="Vol Trend" 
-              value={data?.metrics?.volumeTrend ?? null} 
-              format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`} 
-            />
-            <MetricCard 
-              label="Div Yield" 
-              value={data?.metrics?.dividendYield ?? null} 
-              format={(v) => `${(v * 100).toFixed(2)}%`} 
-            />
-          </div>
-        </div>
-
-        {/* Disclaimer */}
-        <p className="text-xs text-muted-foreground border-t pt-4">
-          Disclaimer: These recommendations are based on algorithmic analysis of financial metrics and historical data. 
-          They should not be considered as financial advice. Always conduct your own research before making investment decisions.
-        </p>
-      </CardContent>
-      </Card>
-    </SpotlightCard>
+        ))}
+      </dl>
+    </div>
   )
 }

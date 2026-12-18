@@ -1,8 +1,9 @@
 export interface StockResult {
   symbol: string
   name: string
-  sector: string
-  industry: string
+  sector: string | null
+  industry: string | null
+  exchange?: string
   marketCap: number | null
   price: number | null
   change: number | null
@@ -15,6 +16,7 @@ export interface ComparisonStock {
   name: string
   currency?: string
   currencySymbol?: string
+  financialCurrencySymbol?: string
   sector: string
   price: number | null
   change: number | null

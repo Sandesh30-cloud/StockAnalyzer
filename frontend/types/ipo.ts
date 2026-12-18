@@ -31,6 +31,7 @@ export interface IpoAdvisorResponse {
     retailSubscription: number | null
     debtToEquity: number | null
     revenueGrowth: number | null
+    totalIncomeGrowth: number | null
     profitGrowth: number | null
     freshIssuePct: number | null
     ofsPct: number | null

@@ -1,32 +1,23 @@
 export const BACKEND_UNAVAILABLE_MESSAGE =
-  'Backend unavailable. Run: cd backend && python3 -m uvicorn main:app --reload --port 8000'
+  'Couldn’t reach the market data service. Check your connection and try again.'
 
-export const swrFetcher = <T>(url: string): Promise<T> =>
-  fetch(url).then((res) => res.json() as Promise<T>)
-
-export async function apiFetch<T>(
-  url: string,
-  init?: RequestInit
-): Promise<{ data: T | null; error: string | null; ok: boolean }> {
+export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  let data
   try {
-    const response = await fetch(url, init)
-    let data: T
-
-    try {
-      data = await response.json()
-    } catch {
-      if (!response.ok) {
-        return { data: null, error: BACKEND_UNAVAILABLE_MESSAGE, ok: false }
-      }
-      return { data: null, error: 'Invalid response from server', ok: false }
+    response = await fetch(url, { signal: AbortSignal.timeout(30000), ...init })
+    data = await response.json()
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      throw new Error('The request timed out. Please try again.')
     }
-
-    if (!response.ok) {
-      return { data: null, error: BACKEND_UNAVAILABLE_MESSAGE, ok: false }
-    }
-
-    return { data, error: null, ok: true }
-  } catch {
-    return { data: null, error: BACKEND_UNAVAILABLE_MESSAGE, ok: false }
+    throw new Error(BACKEND_UNAVAILABLE_MESSAGE)
   }
+  if (!response.ok || !data || data.error) {
+    const message = data?.error || data?.detail
+    throw new Error(typeof message === 'string' ? message : 'Couldn’t load the requested data.')
+  }
+  return data as T
 }
+
+export const swrFetcher = <T>(url: string) => apiFetch<T>(url)

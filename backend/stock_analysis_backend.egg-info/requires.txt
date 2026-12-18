@@ -1,4 +1,7 @@
 fastapi[standard]>=0.128.1
-yfinance>=0.2.40
+yfinance>=0.2.65
+cachetools>=6.0
+curl-cffi>=0.7
+lxml>=5
 pandas>=2.2.0
 numpy>=1.26.0

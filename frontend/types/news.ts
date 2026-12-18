@@ -4,6 +4,7 @@ export interface NewsArticle {
   url: string
   publishedAt?: string
   provider?: string
+  thumbnail?: string | null
   sentiment?: 'Positive' | 'Neutral' | 'Negative'
   sentimentScore?: number
 }

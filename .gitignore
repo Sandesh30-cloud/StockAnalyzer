@@ -5,6 +5,7 @@
 
 # Common ignores
 node_modules/
+__pycache__/
 .next/
 .DS_Store
 *.mov

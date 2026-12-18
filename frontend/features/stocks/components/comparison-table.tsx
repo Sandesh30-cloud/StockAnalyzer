@@ -1,264 +1,221 @@
 'use client'
 
 import useSWR from 'swr'
-import { TrendingUp, TrendingDown, Minus, Trophy, Gauge } from 'lucide-react'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
+import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { DataError } from '@/components/ui/data-error'
 import { Skeleton } from '@/components/ui/skeleton'
-import { cn } from '@/lib/utils'
-import SpotlightCard from '@/components/animations/SpotlightCard'
-import CountUp from '@/components/animations/CountUp'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { changeColor, forex, formatQuote } from '@/features/market/quotes'
+import { StockLogo } from '@/features/market/stock-logo'
 import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
-import { formatCompactCurrency } from '@/lib/format/currency'
-import type { CompareResponse, ComparisonStock } from '@/types/stock'
+import { formatCompactCurrency, formatValue, percent } from '@/lib/format/currency'
+import { cn } from '@/lib/utils'
+import type { ComparisonStock } from '@/types/stock'
 
-interface ComparisonTableProps {
-  symbols: string[]
+interface Stock extends ComparisonStock {
+  instrumentNote?: string
+  fiftyTwoWeekHigh?: number | null
+  fiftyTwoWeekLow?: number | null
+  drawdownPercent?: number | null
+  score?: number | null
 }
 
-function getComparisonScore(stock: ComparisonStock): number | null {
-  if (stock.roe === null || stock.pe === null || stock.debtToEquity === null) {
-    return null
-  }
-
-  return stock.roe - stock.pe * 0.2 - stock.debtToEquity * 10
+interface Metric {
+  label: string
+  key: keyof Stock
+  format?: (value: number, stock: Stock) => string
+  highlight?: 'highest' | 'lowest'
 }
 
-export function ComparisonTable({ symbols }: ComparisonTableProps) {
-  const { data, error, isLoading } = useSWR<CompareResponse>(
+function money(value: number, stock: Stock) {
+  return formatQuote(stock.symbol, value, stock.symbol.startsWith('^') ? '' : stock.currencySymbol)
+}
+
+function financialAmount(value: number, stock: Stock) {
+  return formatCompactCurrency(value, stock.financialCurrencySymbol ?? stock.currencySymbol)
+}
+
+const metrics: Metric[] = [
+  { label: 'Last price', key: 'price', format: money },
+  { label: 'Day change', key: 'change', format: percent },
+  { label: 'Market cap', key: 'marketCap', format: (value, stock) => formatCompactCurrency(value, stock.currencySymbol) },
+  { label: '52-week high', key: 'fiftyTwoWeekHigh', format: money },
+  { label: '52-week low', key: 'fiftyTwoWeekLow', format: money },
+  { label: 'From 52-week high', key: 'drawdownPercent', format: percent },
+  { label: 'Revenue', key: 'revenue', format: financialAmount },
+  { label: 'Net profit', key: 'netProfit', format: financialAmount },
+  { label: 'Return on equity', key: 'roe', format: value => formatValue(value, '%'), highlight: 'highest' },
+  { label: 'P/E ratio', key: 'pe', highlight: 'lowest' },
+  { label: 'Forward P/E', key: 'forwardPE' },
+  { label: 'Debt / equity', key: 'debtToEquity', highlight: 'lowest' },
+  { label: 'EPS', key: 'eps', format: money },
+  { label: 'Dividend yield', key: 'dividendYield', format: value => formatValue(value * 100, '%'), highlight: 'highest' },
+  { label: 'Beta', key: 'beta' },
+  { label: 'Model score', key: 'score' },
+]
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function getComparisonScore({ roe, pe, debtToEquity }: Stock): number | null {
+  if (!finite(roe) || !finite(pe) || !finite(debtToEquity) || pe <= 0 || debtToEquity < 0) return null
+  return Number((roe - pe * 0.2 - debtToEquity * 10).toFixed(2))
+}
+
+function extreme(stocks: Stock[], key: keyof Stock, direction: 'highest' | 'lowest') {
+  const values = stocks.map(stock => stock[key]).filter(finite).filter(value => {
+    if (key === 'pe') return value > 0
+    if (key === 'debtToEquity') return value >= 0
+    return true
+  })
+  if (new Set(values).size < 2) return null
+  return direction === 'highest' ? Math.max(...values) : Math.min(...values)
+}
+
+async function fetchComparison(url: string) {
+  const { comparison } = await swrFetcher<{ comparison: Stock[] }>(url)
+  const stocks = comparison.filter(stock => !stock.error)
+  if (!stocks.length) throw new Error('No comparison data is available for these instruments.')
+  return stocks.map(stock => ({ ...stock, score: getComparisonScore(stock) }))
+}
+
+export function ComparisonTable({ symbols }: { symbols: string[] }) {
+  const { data: stocks, error, isValidating, mutate } = useSWR(
     symbols.length >= 2 ? endpoints.compare(symbols) : null,
-    swrFetcher,
-    { revalidateOnFocus: false, refreshInterval: 60000 }
+    fetchComparison,
+    { refreshInterval: 60_000 },
   )
 
   if (symbols.length < 2) {
+    return <p className="panel p-6 text-sm text-muted-foreground">Select at least two instruments to compare.</p>
+  }
+  if (!stocks) {
+    if (error) return <DataError error={error} retry={() => mutate()} />
     return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <div className="text-center">
-            <p className="text-muted-foreground">
-              Select at least 2 stocks to compare
-            </p>
-            <p className="text-sm text-muted-foreground mt-1">
-              Use the search above to add stocks
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+      <div role="status" className="panel space-y-3 p-5">
+        <p className="text-sm text-muted-foreground">Loading comparison…</p>
+        {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+      </div>
     )
   }
 
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Stock Comparison</CardTitle>
-          <CardDescription>Loading comparison data...</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3">
-            {[...Array(8)].map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full" />
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (error) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <p className="text-destructive">Failed to load comparison data</p>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  const stocks = data?.comparison || []
-
-  const getChangeIndicator = (value: number | null) => {
-    if (value === null) return <Minus className="size-4 text-muted-foreground" />
-    if (value > 0) return <TrendingUp className="size-4 text-success" />
-    if (value < 0) return <TrendingDown className="size-4 text-destructive" />
-    return <Minus className="size-4 text-muted-foreground" />
-  }
-
-  const getBestValue = (
-    stocks: ComparisonStock[], 
-    key: keyof ComparisonStock, 
-    higher = true
-  ): number | null => {
-    const values = stocks
-      .map(s => s[key])
-      .filter((v): v is number => typeof v === 'number')
-    if (values.length === 0) return null
-    return higher ? Math.max(...values) : Math.min(...values)
-  }
-
-  const bestROE = getBestValue(stocks, 'roe', true)
-  const bestPE = getBestValue(stocks, 'pe', false)
-  const bestDebtEquity = getBestValue(stocks, 'debtToEquity', false)
-  const bestDividendYield = getBestValue(stocks, 'dividendYield', true)
-  const bestChange = getBestValue(stocks, 'change', true)
-  const bestScore = stocks
-    .map((stock) => ({ symbol: stock.symbol, score: getComparisonScore(stock) }))
-    .filter((item): item is { symbol: string; score: number } => item.score !== null)
-    .reduce<{ symbol: string; score: number } | null>(
-      (best, item) => (best === null || item.score > best.score ? item : best),
-      null,
-    )
-
-  const metrics = [
-    { label: 'Current Price', key: 'price' as const, format: (v: number, stock: ComparisonStock) => `${stock.currencySymbol || '$'}${v.toFixed(2)}` },
-    { label: 'Change %', key: 'change' as const, format: (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`, isChange: true },
-    { label: 'Market Cap', key: 'marketCap' as const, format: (v: number, stock: ComparisonStock) => formatCompactCurrency(v, stock.currencySymbol || '$') },
-    { label: 'Revenue', key: 'revenue' as const, format: (v: number, stock: ComparisonStock) => formatCompactCurrency(v, stock.currencySymbol || '$') },
-    { label: 'Net Profit', key: 'netProfit' as const, format: (v: number, stock: ComparisonStock) => formatCompactCurrency(v, stock.currencySymbol || '$') },
-    { label: 'ROE', key: 'roe' as const, format: (v: number) => `${v.toFixed(2)}%`, best: bestROE, higherBetter: true },
-    { label: 'P/E Ratio', key: 'pe' as const, format: (v: number) => v.toFixed(2), best: bestPE, higherBetter: false },
-    { label: 'Forward P/E', key: 'forwardPE' as const, format: (v: number) => v.toFixed(2) },
-    { label: 'Debt/Equity', key: 'debtToEquity' as const, format: (v: number) => v.toFixed(2), best: bestDebtEquity, higherBetter: false },
-    { label: 'EPS', key: 'eps' as const, format: (v: number, stock: ComparisonStock) => `${stock.currencySymbol || '$'}${v.toFixed(2)}` },
-    { label: 'Dividend Yield', key: 'dividendYield' as const, format: (v: number) => `${(v * 100).toFixed(2)}%`, best: bestDividendYield, higherBetter: true },
-    { label: 'Beta', key: 'beta' as const, format: (v: number) => v.toFixed(2) },
-  ]
+  const missing = symbols.filter(symbol => !stocks.some(stock => stock.symbol === symbol))
+  const hasForex = stocks.some(stock => Object.hasOwn(forex, stock.symbol))
+  const visibleMetrics = metrics.filter(({ key }) => stocks.some(stock => finite(stock[key])))
+  const summaries = [
+    { key: 'score', label: 'Highest model score', value: extreme(stocks, 'score', 'highest') },
+    { key: 'change', label: 'Highest daily change', value: extreme(stocks, 'change', 'highest') },
+  ] as const
 
   return (
-    <SpotlightCard className="p-0" spotlightColor="rgba(52, 211, 153, 0.1)">
-      <Card className="border-0 bg-transparent shadow-none">
-        <CardHeader>
-          <CardTitle>Stock Comparison</CardTitle>
-          <CardDescription>
-            Side-by-side comparison of key financial metrics
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6 overflow-x-auto">
-          <div className="grid gap-4 md:grid-cols-2">
-            <SpotlightCard className="p-4" spotlightColor="rgba(234, 179, 8, 0.1)">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <Trophy className="size-4 text-warning" />
-                Best Overall Setup
+    <div className="min-w-0 space-y-4">
+      {(error || missing.length > 0) && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warning/10 px-4 py-2 text-sm text-warning">
+          <span>{error ? 'Refresh failed. Showing the last available figures.' : `Figures unavailable for ${missing.join(', ')}.`}</span>
+          <Button variant="ghost" size="sm" disabled={isValidating} onClick={() => mutate()}>
+            <RefreshCw />Retry
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-4 empty:hidden">
+        {summaries.map(({ key, label, value }) => {
+          if (value === null) return null
+          const symbols = stocks.filter(stock => stock[key] === value).map(stock => stock.symbol)
+          return (
+            <div key={key} className="panel flex grow basis-[260px] flex-wrap items-center justify-between gap-2 p-4 sm:px-6 sm:py-5">
+              <div>
+                <h2 className="text-sm text-muted-foreground">{label}</h2>
+                <p className="mt-1 text-lg font-semibold tracking-tight">{symbols.join(', ')}</p>
               </div>
-              <p className="mt-2 text-2xl font-semibold tabular-nums">
-                {bestScore?.symbol ?? 'N/A'}
+              <p className={cn('text-xl font-semibold tracking-tight', key === 'change' ? changeColor(value) : 'text-primary')}>
+                {key === 'change' ? percent(value) : formatValue(value)}
               </p>
-              {bestScore && (
-                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                  Score: <CountUp to={bestScore.score} duration={1.5} className="font-mono text-primary" />
-                </p>
-              )}
-              <p className="mt-1 text-sm text-muted-foreground">
-                Based on stronger ROE with lighter valuation and leverage.
-              </p>
-            </SpotlightCard>
+            </div>
+          )
+        })}
+      </div>
 
-            <SpotlightCard className="p-4" spotlightColor="rgba(52, 211, 153, 0.1)">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <Gauge className="size-4 text-primary" />
-                Strongest Momentum
-              </div>
-              <p className="mt-2 text-2xl font-semibold tabular-nums">
-                {stocks.find((stock) => stock.change === bestChange)?.symbol ?? 'N/A'}
-              </p>
-              {bestChange !== null && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Change:{' '}
-                  <CountUp
-                    to={bestChange}
-                    duration={1.2}
-                    className={cn(
-                      'font-mono font-semibold',
-                      bestChange >= 0 ? 'text-success' : 'text-destructive'
-                    )}
-                  />
-                  %
-                </p>
-              )}
-              <p className="mt-1 text-sm text-muted-foreground">
-                Highest current session move among selected stocks.
-              </p>
-            </SpotlightCard>
-          </div>
-
-        <Table>
-          <TableHeader>
-            <TableRow className="border-border/50">
-              <TableHead className="w-[180px] text-muted-foreground font-medium">Metric</TableHead>
-              {stocks.map((stock) => (
-                <TableHead key={stock.symbol} className="text-center min-w-[140px]">
-                  <div className="flex flex-col items-center gap-1.5">
-                    <span className="font-bold text-base">{stock.symbol}</span>
-                    <Badge variant="outline" className="text-xs font-normal rounded-md">
-                      {stock.sector || 'N/A'}
-                    </Badge>
+      <div className="panel overflow-hidden [&_[data-slot=table-container]]:max-h-[72dvh]">
+        <Table aria-label="Market comparison" className="text-[13px] sm:text-sm">
+          <TableHeader className="sticky top-0 z-10 bg-card">
+            <TableRow className="hover:bg-card">
+              <TableHead scope="col" className="sticky left-0 z-10 w-[22%] min-w-[108px] bg-card px-4 text-muted-foreground sm:px-6">
+                Metric
+              </TableHead>
+              {stocks.map(stock => (
+                <TableHead key={stock.symbol} scope="col" className="min-w-[128px] px-3 py-4 text-center">
+                  <div className="flex items-center justify-center gap-2 font-semibold">
+                    <StockLogo symbol={stock.symbol} className="size-7" />
+                    {stock.symbol}
                   </div>
+                  <div className="mx-auto mt-2 max-w-[200px] text-xs font-normal whitespace-normal text-muted-foreground">
+                    {stock.name}
+                  </div>
+                  {stock.instrumentNote && (
+                    <p className="mx-auto mt-1 max-w-[200px] text-xs font-normal whitespace-normal text-warning">
+                      {stock.instrumentNote}
+                    </p>
+                  )}
                 </TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {/* Stock Name Row */}
             <TableRow>
-              <TableCell className="font-medium">Company</TableCell>
-              {stocks.map((stock) => (
-                <TableCell key={stock.symbol} className="text-center">
-                  <span className="text-sm text-muted-foreground line-clamp-2">
-                    {stock.name || stock.symbol}
-                  </span>
+              <TableHead scope="row" className="sticky left-0 bg-card px-4 text-muted-foreground sm:px-6">
+                {hasForex ? 'Market / sector' : 'Sector'}
+              </TableHead>
+              {stocks.map(stock => (
+                <TableCell key={stock.symbol} className="text-center whitespace-normal">
+                  {stock.sector && stock.sector !== 'N/A' ? stock.sector : '—'}
                 </TableCell>
               ))}
             </TableRow>
-
-            {/* Metrics Rows */}
-            {metrics.map((metric) => (
-              <TableRow key={metric.key}>
-                <TableCell className="font-medium">{metric.label}</TableCell>
-                {stocks.map((stock) => {
-                  const value = stock[metric.key]
-                  const isBest = metric.best !== undefined && 
-                    typeof value === 'number' && 
-                    value === metric.best
-
-                  return (
-                    <TableCell 
-                      key={stock.symbol} 
-                      className={cn(
-                        "text-center font-mono tabular-nums",
-                        isBest && "bg-success/10 rounded-lg"
-                      )}
-                    >
-                      <div className="flex items-center justify-center gap-1.5">
-                        {metric.isChange && getChangeIndicator(value as number | null)}
+            {visibleMetrics.map(({ label, key, format, highlight }) => {
+              const target = highlight ? extreme(stocks, key, highlight) : null
+              const Arrow = highlight === 'highest' ? ArrowUp : ArrowDown
+              return (
+                <TableRow key={key} className="group">
+                  <TableHead scope="row" className="sticky left-0 bg-card px-4 py-2 text-muted-foreground whitespace-normal group-hover:bg-muted sm:px-6">
+                    {label}
+                  </TableHead>
+                  {stocks.map(stock => {
+                    const value = stock[key]
+                    if (!finite(value)) {
+                      return <TableCell key={stock.symbol} className="text-center text-muted-foreground">—</TableCell>
+                    }
+                    const highlighted = target === value
+                    return (
+                      <TableCell key={stock.symbol} className="text-center">
                         <span className={cn(
-                          metric.isChange && typeof value === 'number' && (
-                            value > 0 ? "text-success" : value < 0 ? "text-destructive" : ""
-                          ),
-                          isBest && "font-bold text-success"
+                          'inline-flex items-center gap-1 rounded-md px-2 py-0.5',
+                          key === 'change' && changeColor(value),
+                          highlighted && 'bg-primary/10 font-medium text-primary',
                         )}>
-                          {typeof value === 'number' 
-                            ? metric.format(value, stock)
-                            : 'N/A'
-                          }
+                          {highlighted && (
+                            <span title={`The ${highlight} reported ${label.toLowerCase()}`}>
+                              <Arrow size={13} /><span className="sr-only">{highlight} value</span>
+                            </span>
+                          )}
+                          {format ? format(value, stock) : formatValue(value)}
                         </span>
-                        {isBest && (
-                          <Badge variant="success" className="text-[10px] px-1 py-0">
-                            Best
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                  )
-                })}
-              </TableRow>
-            ))}
+                      </TableCell>
+                    )
+                  })}
+                </TableRow>
+              )
+            })}
           </TableBody>
         </Table>
-        </CardContent>
-      </Card>
-    </SpotlightCard>
+        {visibleMetrics.some(({ key }) => key === 'score') && (
+          <p className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground sm:px-6">
+            Stock model score = ROE (%) − 0.2 × P/E − 10 × debt/equity. Requires positive earnings and nonnegative leverage.
+          </p>
+        )}
+      </div>
+    </div>
   )
 }

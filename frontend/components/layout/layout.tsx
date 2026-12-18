@@ -1,76 +1,40 @@
 'use client'
 
-import React from 'react'
-import { usePathname } from 'next/navigation'
-import { useWatchlist } from '@/hooks/use-watchlist'
-import { Header } from '@/components/layout/header'
-import { MainNav } from '@/components/layout/main-nav'
-import { AppBackground } from '@/components/layout/app-background'
-import { SiteFooter } from '@/components/layout/site-footer'
-import { Badge } from '@/components/ui/badge'
-import { X } from 'lucide-react'
+import { useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { SWRConfig } from 'swr'
+import { Header } from './header'
+import { MainNav } from './main-nav'
+import { SiteFooter } from './site-footer'
+import { SymbolSearch } from '@/components/ui/symbol-search'
 import { cn } from '@/lib/utils'
 
-interface LayoutProps {
-  children: React.ReactNode
-}
-
-export function Layout({ children }: LayoutProps) {
-  const pathname = usePathname()
-  const { selectedStocks, removeStock } = useWatchlist()
-
+export function Layout({ children }: { children: React.ReactNode }) {
+  const [compact, setCompact] = useState(false)
+  const [menu, setMenu] = useState(false)
   return (
-    <div className="relative min-h-screen flex flex-col bg-black text-white">
-      <AppBackground />
-      
-      {/* Top Navigation */}
-      <Header />
-
-      {/* Persistent Watchlist Bar */}
-      {selectedStocks.length > 0 && (
-        <div className="sticky top-16 z-40 w-full bg-black/60 backdrop-blur-md border-b border-white/10 transition-all">
-          <div className="container mx-auto max-w-7xl px-4 sm:px-6 py-2 flex items-center justify-between">
-            <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-500 whitespace-nowrap">
-                Watchlist
-              </span>
-              <div className="flex gap-2">
-                {selectedStocks.slice(0, 5).map((symbol: string) => (
-                  <Badge 
-                    key={symbol} 
-                    className="group flex items-center gap-2 bg-white/5 hover:bg-white/10 border-white/10 text-white py-1 px-3 rounded-full transition-all"
-                  >
-                    <span className="font-mono font-bold tabular-nums">{symbol}</span>
-                    <button 
-                      onClick={() => removeStock(symbol)}
-                      className="opacity-0 group-hover:opacity-100 transition-opacity hover:text-red-400"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-            </div>
-            {selectedStocks.length > 0 && (
-              <span className="hidden sm:block text-[10px] text-muted-foreground font-medium">
-                {selectedStocks.length} symbols tracked
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Main Navigation Tabs */}
-      <div className="container mx-auto max-w-7xl px-4 sm:px-6 py-6">
-        <MainNav />
+    <SWRConfig value={{ revalidateOnFocus: false, errorRetryCount: 2, dedupingInterval: 10000 }}>
+      <a href="#main" className="sr-only z-50 rounded bg-card focus:fixed focus:top-3 focus:left-3 focus:not-sr-only focus:p-3">Skip to content</a>
+      <aside className={cn('fixed inset-y-0 left-0 hidden border-r lg:block', compact ? 'w-[72px]' : 'w-[212px] xl:w-[228px]')}>
+        <MainNav compact={compact} />
+      </aside>
+      <Dialog.Root open={menu} onOpenChange={setMenu}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/55" />
+          <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 w-[min(85vw,280px)] border-r outline-none">
+            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+            <MainNav onClose={() => setMenu(false)} />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+      <div className={cn('flex min-h-dvh flex-col', compact ? 'lg:ml-[72px]' : 'lg:ml-[212px] xl:ml-[228px]')}>
+        <Header onMenu={() => setMenu(true)} onToggle={() => setCompact(value => !value)} />
+        <main id="main" className="mx-auto w-full max-w-[1670px] flex-1 px-4 py-5 sm:px-7 sm:py-7 xl:px-9">
+          {children}
+        </main>
+        <SiteFooter />
       </div>
-
-      {/* Page Content */}
-      <main className="container mx-auto max-w-7xl px-4 sm:px-6 py-8 flex-1">
-        {children}
-      </main>
-
-      <SiteFooter />
-    </div>
+      <SymbolSearch />
+    </SWRConfig>
   )
 }

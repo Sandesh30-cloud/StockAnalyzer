@@ -1,162 +1,38 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { ExternalLink, Newspaper } from 'lucide-react'
-
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { DataError } from '@/components/ui/data-error'
 import { Skeleton } from '@/components/ui/skeleton'
+import { NewsList } from '@/features/market/news-list'
+import { useWatchlist } from '@/hooks/use-watchlist'
 import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
 import type { NewsAnalysisResponse } from '@/types/news'
 
-interface NewsSentimentProps {
-  symbols: string[]
-}
-
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-})
-
-function getSentimentVariant(sentiment: 'Positive' | 'Neutral' | 'Negative') {
-  if (sentiment === 'Positive') return 'success' as const
-  if (sentiment === 'Negative') return 'destructive' as const
-  return 'warning' as const
-}
-
-export function NewsSentiment({ symbols }: NewsSentimentProps) {
-  const [selectedSymbol, setSelectedSymbol] = useState(symbols[0] || '')
-
-  useEffect(() => {
-    if (symbols.length > 0 && !symbols.includes(selectedSymbol)) {
-      setSelectedSymbol(symbols[0])
-    }
-  }, [selectedSymbol, symbols])
-
-  const { data, isLoading } = useSWR<NewsAnalysisResponse>(
-    selectedSymbol ? endpoints.newsAnalysis(selectedSymbol) : null,
-    swrFetcher,
-    { revalidateOnFocus: false, refreshInterval: 60000 },
+export function NewsSentiment() {
+  const { activeSymbol } = useWatchlist()
+  const { data, error, isLoading, mutate } = useSWR<NewsAnalysisResponse>(
+    endpoints.newsAnalysis(activeSymbol), swrFetcher, { refreshInterval: 60_000 },
   )
-
-  const articles = data?.articles ?? []
-  const summaryBadges = useMemo(
-    () => [
-      { label: 'Overall', value: data?.overallSentiment ?? 'Neutral', variant: getSentimentVariant(data?.overallSentiment as 'Positive' | 'Neutral' | 'Negative' ?? 'Neutral') },
-      { label: 'Positive', value: String(data?.counts?.positive ?? 0), variant: 'success' as const },
-      { label: 'Neutral', value: String(data?.counts?.neutral ?? 0), variant: 'warning' as const },
-      { label: 'Negative', value: String(data?.counts?.negative ?? 0), variant: 'destructive' as const },
-    ],
-    [data],
-  )
-
-  if (symbols.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <p className="text-muted-foreground">Select stocks to view news sentiment</p>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>News & Sentiment</CardTitle>
-          <CardDescription>Loading recent headlines...</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-        </CardContent>
-      </Card>
-    )
-  }
+  if (isLoading) return <Skeleton className="h-72" />
+  if (error || !data) return <DataError error={error || 'News unavailable.'} retry={() => mutate()} />
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="panel p-5 sm:p-6">
+      {data.articles.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b pb-5">
           <div>
-            <CardTitle className="flex items-center gap-2">
-              <Newspaper className="size-5" />
-              News & Sentiment
-            </CardTitle>
-            <CardDescription>
-              Recent headlines and sentiment analysis for {selectedSymbol}
-            </CardDescription>
+            <h2 className="font-semibold">{data.overallSentiment} sentiment</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Based on keyword matches across {data.articles.length} recent articles.</p>
           </div>
-          <Select value={selectedSymbol} onValueChange={setSelectedSymbol}>
-            <SelectTrigger className="w-[120px]">
-              <SelectValue placeholder="Select stock" />
-            </SelectTrigger>
-            <SelectContent>
-              {symbols.map((symbol) => (
-                <SelectItem key={symbol} value={symbol}>
-                  {symbol}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="flex flex-wrap gap-2">
-          {summaryBadges.map((badge) => (
-            <Badge key={badge.label} variant={badge.variant}>
-              {badge.label}: {badge.value}
-            </Badge>
-          ))}
-        </div>
-
-        {data?.error && (
-          <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-warning-foreground">
-            {data.error}.
+          <div className="flex flex-wrap gap-4 text-sm font-medium">
+            <span className="text-success">{data.counts.positive} positive</span>
+            <span className="text-muted-foreground">{data.counts.neutral} neutral</span>
+            <span className="text-destructive">{data.counts.negative} negative</span>
           </div>
-        )}
-
-        <div className="space-y-3">
-          {articles.map((article) => (
-            <a
-              key={`${article.url}-${article.publishedAt}`}
-              href={article.url}
-              target="_blank"
-              rel="noreferrer"
-              className="block rounded-2xl border border-border/50 bg-muted/20 p-4 transition-colors hover:border-primary/30 hover:bg-muted/30"
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={getSentimentVariant(article.sentiment as 'Positive' | 'Neutral' | 'Negative')}>{article.sentiment}</Badge>
-                    <span className="text-xs text-muted-foreground">
-                      {article.publishedAt ? dateFormatter.format(new Date(article.publishedAt)) : 'Unknown date'}
-                    </span>
-                  </div>
-                  <h4 className="font-medium leading-snug">{article.title}</h4>
-                  {article.description && (
-                    <p className="text-sm text-muted-foreground line-clamp-2">{article.description}</p>
-                  )}
-                </div>
-                <ExternalLink className="size-4 shrink-0 text-muted-foreground" />
-              </div>
-            </a>
-          ))}
-
-          {articles.length === 0 && !data?.error && (
-            <div className="rounded-xl border border-dashed border-border/60 py-10 text-center text-sm text-muted-foreground">
-              No recent news articles found for this stock.
-            </div>
-          )}
         </div>
-      </CardContent>
-    </Card>
+      )}
+      <NewsList articles={data.articles} />
+    </div>
   )
 }

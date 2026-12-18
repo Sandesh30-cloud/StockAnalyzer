@@ -1,116 +1,72 @@
 'use client'
 
-import { SymbolSearch } from '@/components/ui/symbol-search'
-import { Card, CardContent } from '@/components/ui/card'
-import { EmptyState } from '@/features/marketing/components/empty-state'
+import Link from 'next/link'
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { ArrowLeftRight, ChartCandlestick, Search, Star } from 'lucide-react'
 import { useWatchlist } from '@/hooks/use-watchlist'
-import { Search, LayoutGrid } from 'lucide-react'
+import { StockRow } from '@/features/market/stock-list'
+import { asOf, forex, popular, useMarket } from '@/features/market/quotes'
+import { Skeleton } from '@/components/ui/skeleton'
+import { DataError } from '@/components/ui/data-error'
 
 export default function SearchPage() {
-  const { selectedStocks, addStock, removeStock, maxStocks } = useWatchlist()
+  const { selectedStocks, selectSymbol, setSearchOpen, maxStocks, isReady } = useWatchlist()
+  const router = useRouter()
+  const [showForex, setShowForex] = useState(false)
+  const suggestions = Object.keys(showForex ? forex : popular)
+  const symbols = [...new Set([...selectedStocks, ...suggestions])]
+  const { quotes, missing, isSnapshot, error, refresh } = useMarket(symbols)
+  function row(symbol: string) {
+    return (
+      <StockRow key={symbol} editable symbol={symbol} quote={quotes.get(symbol)}
+        onSelect={() => { selectSymbol(symbol); router.push('/') }} />
+    )
+  }
 
   return (
-    <div className="space-y-16 py-6">
-      {/* Header Section: Eyebrow -> H1 -> Subtext -> Primary Action */}
-      <div className="flex flex-col items-center text-center space-y-6 max-w-4xl mx-auto">
-        <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs font-bold uppercase tracking-widest">
-          <Search className="size-3" />
-          Discovery
-        </div>
-
-        <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-white">
-          Search & Watchlist
-        </h1>
-
-        <p className="text-muted-foreground max-w-2xl text-base sm:text-lg leading-relaxed">
-          Find stocks and build a focused comparison set of up to five symbols to analyze across our entire research suite.
-        </p>
-
-        {/* Primary Action: Symbol Search */}
-        <div className="w-full max-w-2xl pt-4">
-          <SymbolSearch
-            selectedStocks={selectedStocks}
-            onAddStock={addStock}
-            onRemoveStock={removeStock}
-            maxStocks={maxStocks}
-          />
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] font-semibold tracking-tight">Watchlist</h1>
+        <div className="flex gap-2">
+          {selectedStocks.length > 0 && <Link href="/charts" className="inline-flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm hover:bg-muted"><ChartCandlestick size={16} />Price charts</Link>}
+          {selectedStocks.length >= 2 && <Link href="/compare" className="primary-button"><ArrowLeftRight size={16} />Compare</Link>}
         </div>
       </div>
-
-      {/* Content Grid / State */}
-      <div className="space-y-10">
-        {selectedStocks.length === 0 ? (
-          <div className="max-w-2xl mx-auto">
-            <EmptyState onAddStock={addStock} />
+      <button className="panel flex w-full items-center gap-3 p-4 text-left text-sm text-muted-foreground hover:border-primary" onClick={() => setSearchOpen(true)}>
+        <Search size={18} />Search stocks, forex or commodities
+      </button>
+      {error && <DataError error={error} retry={refresh} />}
+      {!error && missing.length > 0 && (
+        <p role="status" className="text-sm text-warning">
+          Quotes unavailable for {missing.join(', ')}. <button className="underline" onClick={refresh}>Try again</button>
+        </p>
+      )}
+      {isSnapshot && quotes.has('AAPL') && <p className="text-xs text-muted-foreground">Snapshot · {asOf(quotes.get('AAPL')!.asOf, true)}</p>}
+      <div className="grid items-start gap-5 md:grid-cols-2">
+        <section className="panel overflow-hidden">
+          <h2 className="flex items-center justify-between border-b px-5 py-4 font-semibold">Saved symbols<span className="text-sm font-normal text-muted-foreground">{selectedStocks.length} / {maxStocks}</span></h2>
+          {!isReady ? <Skeleton className="m-5 h-24" /> : selectedStocks.length > 0 ?
+            <div className="divide-y">{selectedStocks.map(row)}</div> :
+            <div className="flex flex-col items-center gap-3 px-5 py-12 text-center">
+              <Star size={26} className="text-primary" />
+              <h3 className="font-semibold">Build your watchlist</h3>
+              <p className="max-w-xs text-sm text-muted-foreground">Star up to five stocks, currency pairs or commodities to track their prices.</p>
+            </div>}
+        </section>
+        <section className="panel overflow-hidden">
+          <div className="flex gap-4 border-b px-4 text-[13px] font-medium sm:px-5 sm:text-sm" role="group" aria-label="Watchlist suggestions">
+            {['Popular stocks', 'FX & commodities'].map(label => (
+              <button key={label} aria-pressed={showForex === (label === 'FX & commodities')}
+                onClick={() => setShowForex(label === 'FX & commodities')}
+                className="border-b-2 border-transparent py-4 text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground">
+                {label}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <Card className="md:col-span-1">
-              <CardContent className="p-6 space-y-4">
-                <div className="flex items-center gap-2 text-emerald-500 mb-2">
-                  <LayoutGrid className="size-5" />
-                  <span className="font-bold uppercase tracking-widest text-xs">Your Set</span>
-                </div>
-                <div className="space-y-2">
-                  {selectedStocks.map(symbol => (
-                    <div key={symbol} className="flex items-center justify-between p-3 rounded-lg bg-white/5 border border-white/10 group">
-                      <span className="font-mono font-bold tabular-nums text-white">{symbol}</span>
-                      <button 
-                        onClick={() => removeStock(symbol)}
-                        className="text-muted-foreground hover:text-red-400 transition-colors"
-                      >
-                        <X className="size-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground text-center pt-4">
-                  {selectedStocks.length} / {maxStocks} symbols selected
-                </p>
-              </CardContent>
-            </Card>
-            
-            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <Card>
-                <CardContent className="p-6 space-y-2">
-                  <h3 className="font-semibold text-white">Next Steps</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    Now that you have a watchlist, head to the Comparison or Charts tab to start analyzing these symbols side-by-side.
-                  </p>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="p-6 space-y-2">
-                  <h3 className="font-semibold text-white">Pro Tip</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    Try adding a sector leader and a smaller competitor to see the divergence in financial health.
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-        )}
+          <div className="divide-y">{suggestions.map(row)}</div>
+        </section>
       </div>
     </div>
-  )
-}
-
-function X({ className }: { className?: string }) {
-  return (
-    <svg 
-      xmlns="http://www.w3.org/2000/svg" 
-      width="24" 
-      height="24" 
-      viewBox="0 0 24 24" 
-      fill="none" 
-      stroke="currentColor" 
-      strokeWidth="2" 
-      strokeLinecap="round" 
-      strokeLinejoin="round" 
-      className={className}
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
   )
 }

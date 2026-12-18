@@ -1,181 +1,182 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import { RefreshCw } from 'lucide-react'
+import {
+  CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
 import { Button } from '@/components/ui/button'
+import { DataError } from '@/components/ui/data-error'
 import { Skeleton } from '@/components/ui/skeleton'
-import { cn } from '@/lib/utils'
+import { changeColor, type PriceHistory, type PricePoint } from '@/features/market/quotes'
 import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
+import { percent } from '@/lib/format/currency'
+import { cn } from '@/lib/utils'
 
-interface PriceChartProps {
-  symbols: string[]
+const periods = [
+  ['1mo', '1M'], ['3mo', '3M'], ['6mo', '6M'],
+  ['1y', '1Y'], ['2y', '2Y'], ['5y', '5Y'],
+]
+
+async function fetchHistories(urls: string[]) {
+  const results = await Promise.allSettled(urls.map(async url => {
+    const history = await swrFetcher<PriceHistory>(url)
+    const points = history.data
+      .filter(point => point.date && Number.isFinite(point.close) && point.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    if (points.length < 2) throw new Error('At least two closing prices are required. Try a longer period.')
+    return { points, note: history.instrumentNote }
+  }))
+
+  // Throw on a total outage so SWR retains the previous successful response.
+  if (results.every(result => result.status === 'rejected')) {
+    throw results[0].reason
+  }
+  return results.map(result => result.status === 'fulfilled' ? result.value : null)
 }
 
-const PERIODS = [
-  { label: '1M', value: '1mo' },
-  { label: '3M', value: '3mo' },
-  { label: '6M', value: '6mo' },
-  { label: '1Y', value: '1y' },
-  { label: '2Y', value: '2y' },
-  { label: '5Y', value: '5y' },
-]
+function relativePrices(histories: ({ points: PricePoint[]; note?: string | null } | null)[], symbols: string[]) {
+  const byDate = new Map<string, Record<string, number | string>>()
+  const missing: string[] = []
+  const lines = []
 
-const COLORS = [
-  '#14b8a6', // Teal
-  '#f43f5e', // Rose
-  '#3b82f6', // Blue
-  '#f59e0b', // Amber
-  '#8b5cf6', // Purple
-]
-
-
-export function PriceChart({ symbols }: PriceChartProps) {
-  const [period, setPeriod] = useState('1y')
-
-  const { data: priceData, isLoading } = useSWR(
-    symbols.length > 0 
-      ? symbols.map((symbol) => endpoints.priceHistory(symbol, period))
-      : null,
-    async (urls: string[]) => {
-      const results = await Promise.all(urls.map((url) => swrFetcher(url)))
-      return results
-    },
-    { revalidateOnFocus: false, refreshInterval: 60000 }
-  )
-
-  if (symbols.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex items-center justify-center py-12">
-          <p className="text-muted-foreground">
-            Select stocks to view price chart
-          </p>
-        </CardContent>
-      </Card>
-    )
-  }
-
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Price Comparison</CardTitle>
-          <CardDescription>Loading price data...</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-[400px] w-full" />
-        </CardContent>
-      </Card>
-    )
-  }
-
-  const mergedData: Record<string, Record<string, number | string>> = {}
-  
-  priceData?.forEach((stockData: any, index: number) => {
-    if (stockData?.data) {
-      const symbol = symbols[index]
-      stockData.data.forEach((point: any) => {
-        if (!mergedData[point.date]) {
-          mergedData[point.date] = { date: point.date }
-        }
-        mergedData[point.date][symbol] = point.close
-      })
+  for (const [index, history] of histories.entries()) {
+    const symbol = symbols[index]
+    if (!history) {
+      missing.push(symbol)
+      continue
     }
-  })
+    const { points, note } = history
 
-  const chartData = Object.values(mergedData).sort((a, b) => 
-    new Date(a.date as string).getTime() - new Date(b.date as string).getTime()
-  )
-
-  const normalizedData = chartData.map((point) => {
-    const normalized: Record<string, number | string> = { date: point.date }
-    symbols.forEach((symbol) => {
-      if (chartData[0] && chartData[0][symbol] && point[symbol]) {
-        const firstValue = chartData[0][symbol] as number
-        const currentValue = point[symbol] as number
-        normalized[symbol] = ((currentValue - firstValue) / firstValue) * 100
-      }
+    // Exchange holidays and listing dates vary. Each line starts at its own first valid close.
+    const first = points[0]
+    const last = points[points.length - 1]
+    const change = (price: number) => (price / first.close - 1) * 100
+    // Keep ticker punctuation such as .NS out of Recharts' data paths.
+    const key = `series${index}`
+    for (const point of points) {
+      const row = byDate.get(point.date) ?? { date: point.date }
+      row[key] = change(point.close)
+      byDate.set(point.date, row)
+    }
+    lines.push({
+      symbol, key, note, color: `var(--chart-${index % 5 + 1})`,
+      start: first.date, end: last.date, change: change(last.close),
     })
-    return normalized
-  })
+  }
+
+  const rows = [...byDate.keys()].sort().map(date => byDate.get(date))
+  return { rows, lines, missing }
+}
+
+const fullDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+})
+const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+const yearMonth = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+
+export function PriceChart({ symbols }: { symbols: string[] }) {
+  const [period, setPeriod] = useState('1y')
+  const { data, error, isValidating, mutate } = useSWR(
+    symbols.length ? symbols.map(symbol => endpoints.priceHistory(symbol, period)) : null,
+    fetchHistories,
+    { refreshInterval: 60_000 },
+  )
+  const { rows, lines, missing } = useMemo(() => relativePrices(data ?? [], symbols), [data, symbols])
+  const tickDate = period.endsWith('y') ? yearMonth : shortDate
+  const ticks = rows.flatMap((row, i) => i % Math.ceil(rows.length / 10) === 0 && row ? [row.date] : [])
+
+  if (!symbols.length) {
+    return <p className="panel p-6 text-sm text-muted-foreground">Select a symbol to view its price history.</p>
+  }
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle>Price Comparison</CardTitle>
-            <CardDescription>
-              Normalized price change over time (%)
-            </CardDescription>
-          </div>
-          <div className="flex gap-1 p-1 rounded-lg bg-muted/50 border border-border/50 w-fit">
-            {PERIODS.map((p) => (
-              <Button
-                key={p.value}
-                size="sm"
-                variant={period === p.value ? 'default' : 'ghost'}
-                className="rounded-md"
-                onClick={() => setPeriod(p.value)}
-              >
-                {p.label}
+    <section className="panel space-y-5 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-semibold tracking-tight sm:text-lg">Price performance</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Change from each instrument’s first available close in the selected period.</p>
+        </div>
+        <div role="group" aria-label="Chart period" className="flex max-w-full gap-0.5 rounded-xl bg-muted/70 p-1">
+          {periods.map(([value, label]) => (
+            <button
+              key={value}
+              aria-pressed={period === value}
+              onClick={() => setPeriod(value)}
+              className="h-8 min-w-0 flex-1 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm sm:px-3.5 dark:aria-pressed:bg-primary/20"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!data ? (
+        error ? <DataError error={error} retry={() => mutate()} /> :
+          <Skeleton aria-label="Loading prices" className="h-[350px] w-full" />
+      ) : (
+        <>
+          {(error || missing.length > 0) && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-warning/10 px-4 py-2 text-sm text-warning">
+              <span>{error ? 'Refresh failed. Showing the last available prices.' : `Price history unavailable for ${missing.join(', ')}.`}</span>
+              <Button variant="ghost" size="sm" disabled={isValidating} onClick={() => mutate()}>
+                <RefreshCw />Retry
               </Button>
+            </div>
+          )}
+
+          <ul className="flex flex-wrap gap-x-6 gap-y-3">
+            {lines.map(line => (
+              <li key={line.symbol} className="space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <span className="size-2.5 rounded-full" style={{ backgroundColor: line.color }} />
+                  {line.symbol}
+                  <span className={cn('font-medium', changeColor(line.change))}>{percent(line.change)}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {fullDate.format(Date.parse(line.start))} – {fullDate.format(Date.parse(line.end))}
+                </p>
+                {line.note && <p className="text-xs text-muted-foreground">{line.note}</p>}
+              </li>
             ))}
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="h-[420px] w-full -mx-2">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={normalizedData} margin={{ top: 10, right: 30, left: 20, bottom: 10 }}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-border/50" vertical={false} />
-              <XAxis 
-                dataKey="date" 
-                tick={{ fontSize: 12 }}
-                tickFormatter={(value) => {
-                  const date = new Date(value)
-                  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-                }}
-                className="text-muted-foreground"
-              />
-              <YAxis 
-                tick={{ fontSize: 12 }}
-                tickFormatter={(value) => `${value.toFixed(0)}%`}
-                className="text-muted-foreground"
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: 'oklch(var(--popover))',
-                  border: '1px solid oklch(var(--border))',
-                  borderRadius: '12px',
-                }}
-                labelStyle={{ color: 'oklch(var(--foreground))' }}
-                formatter={(value: number) => [`${value.toFixed(2)}%`, '']}
-                labelFormatter={(label) => new Date(label).toLocaleDateString('en-US', {
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric'
-                })}
-              />
-              <Legend wrapperStyle={{ paddingTop: 16 }} iconType="circle" iconSize={10} />
-              {symbols.map((symbol, index) => (
-                <Line
-                  key={symbol}
-                  type="monotone"
-                  dataKey={symbol}
-                  stroke={COLORS[index % COLORS.length]}
-                  strokeWidth={3}
-                  dot={{ r: 3, fill: COLORS[index % COLORS.length], strokeWidth: 0 }}
-                  activeDot={{ r: 6, strokeWidth: 2, stroke: '#fff' }}
+          </ul>
+
+          <div className="h-[clamp(280px,45vh,500px)] w-full">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <LineChart data={rows} margin={{ top: 15, right: 5, left: 0, bottom: 4 }} accessibilityLayer>
+                <CartesianGrid stroke="var(--border)" strokeDasharray="4 4" vertical={false} />
+                <XAxis
+                  dataKey="date" ticks={ticks} minTickGap={32} tickMargin={10} tickLine={false} axisLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                  tickFormatter={date => tickDate.format(Date.parse(date))}
                 />
-              ))}
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </CardContent>
-    </Card>
+                <YAxis
+                  orientation="right" width={58} tickMargin={8} tickLine={false} axisLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                  tickFormatter={value => `${value}%`}
+                />
+                <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.6} />
+                <Tooltip
+                  isAnimationActive={false}
+                  contentStyle={{ background: 'var(--popover)', border: '1px solid var(--border)', borderRadius: 10, fontSize: 13 }}
+                  labelFormatter={date => fullDate.format(Date.parse(date))}
+                  formatter={(value: number) => percent(value)}
+                />
+                {lines.map(line => (
+                  <Line
+                    key={line.symbol} dataKey={line.key} name={line.symbol}
+                    stroke={line.color} strokeWidth={2} dot={false} connectNulls
+                    activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--card)' }}
+                    isAnimationActive={false}
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      )}
+    </section>
   )
 }

@@ -1,192 +1,163 @@
 'use client'
 
-import { useState, useCallback } from 'react'
-import { Search, Plus, X, TrendingUp, TrendingDown, Loader2 } from 'lucide-react'
-import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import { cn } from '@/lib/utils'
-import { apiFetch } from '@/lib/api/client'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Check, LoaderCircle, Plus, Search, X } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import useSWR from 'swr'
+import { StockLogo } from '@/features/market/stock-logo'
+import { changeColor, forex, formatQuote, popular } from '@/features/market/quotes'
+import { useWatchlist } from '@/hooks/use-watchlist'
+import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
-import { formatMarketCap } from '@/lib/format/currency'
+import { percent } from '@/lib/format/currency'
 import type { SearchStockResponse, StockResult } from '@/types/stock'
 
-interface SymbolSearchProps {
-  selectedStocks: string[]
-  onAddStock: (symbol: string) => void
-  onRemoveStock: (symbol: string) => void
-  maxStocks?: number
+type Match = Pick<StockResult, 'symbol' | 'name' | 'exchange' | 'price' | 'currencySymbol' | 'change'>
+
+function quickMatches(term: string): Match[] {
+  const query = term.toLowerCase().replace(/[\s/-]/g, '')
+  if (term && query.length < 2) return []
+  return Object.entries(forex).flatMap(([symbol, name]) => {
+    const commodity = symbol === 'XAUUSD' || symbol === 'USOIL'
+    const keywords = commodity ? 'commodity commodities futures forex fx' : 'forex fx currency'
+    if (query && ![symbol, name, keywords].some(value => value.toLowerCase().replace(/[\s/-]/g, '').includes(query))) return []
+    return [{ symbol, name, exchange: commodity ? 'Commodity' : 'Forex', price: null, change: null }]
+  })
 }
 
-export function SymbolSearch({
-  selectedStocks,
-  onAddStock,
-  onRemoveStock,
-  maxStocks = 5
-}: SymbolSearchProps) {
+function SearchResults() {
+  const router = useRouter()
+  const { selectedStocks, maxStocks, selectSymbol, addStock, setSearchOpen } = useWatchlist()
+  const [input, setInput] = useState('')
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<StockResult[]>([])
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [highlight, setHighlight] = useState(0)
+  const [showForex, setShowForex] = useState(false)
+  const term = input.trim()
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(term), 300)
+    return () => clearTimeout(timer)
+  }, [term])
 
-  const searchStock = useCallback(async (searchQuery: string) => {
-    if (!searchQuery.trim()) {
-      setResults([])
-      return
-    }
+  const pairs = term || showForex ? quickMatches(term) : []
+  const local = pairs.some(pair => pair.symbol === term.toUpperCase().replace(/[\s/-]/g, '')) || /^(forex|fx|commodities)$/i.test(term)
+  const { data, error, isLoading } = useSWR<SearchStockResponse>(
+    query && query === term && !local ? endpoints.searchStock(query) : null,
+    swrFetcher,
+    { shouldRetryOnError: false },
+  )
+  const busy = !local && (term !== query || isLoading)
+  const suggestions = Object.entries(popular)
+    .filter(([symbol, name]) => `${symbol} ${name}`.toLowerCase().includes(term.toLowerCase()))
+    .map(([symbol, name]) => ({ symbol, name, price: null, change: null }))
+  const stocks = data?.results?.length ? data.results : suggestions
+  const results: Match[] = !term && showForex ? pairs
+    : [...pairs, ...stocks.filter(stock => !pairs.some(pair => pair.symbol === stock.symbol))]
+  const full = selectedStocks.length >= maxStocks
+  const activeIndex = highlight < results.length ? highlight : 0
 
-    setIsLoading(true)
-    setError(null)
-
-    try {
-      const { data, error: fetchError } = await apiFetch<SearchStockResponse>(
-        endpoints.searchStock(searchQuery)
-      )
-
-      if (fetchError) {
-        setError(fetchError)
-        setResults([])
-        return
-      }
-
-      if (data?.error) {
-        setError(data.error)
-        setResults([])
-      } else {
-        setResults(data?.results || [])
-      }
-    } catch {
-      setError('Backend unavailable. Run: cd backend && python3 -m uvicorn main:app --reload --port 8000')
-      setResults([])
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
-
-  const handleSearch = () => {
-    searchStock(query)
+  function open(symbol: string) {
+    selectSymbol(symbol)
+    setSearchOpen(false)
+    router.push('/')
   }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSearch()
-    }
-  }
-
-  const formatMarketCapValue = (cap: number | null, currencySymbol = '$') =>
-    formatMarketCap(cap, currencySymbol)
 
   return (
-    <div className="relative w-full max-w-2xl mx-auto space-y-5">
-      {/* Search Input */}
-      <div className="flex gap-3">
-        <div className="relative flex-1 group">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 size-5 text-muted-foreground group-focus-within:text-primary transition-colors" />
-          <Input
-            placeholder="Search by symbol (e.g., AAPL, MSFT, GOOGL)"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-            className="pl-12 h-14 rounded-xl border-border/50 bg-white/5 focus:bg-background transition-colors text-lg font-medium"
-          />
-        </div>
-        <Button
-          onClick={handleSearch}
-          disabled={isLoading || !query.trim()}
-          className="h-14 px-8 rounded-xl font-semibold shadow-lg shadow-emerald-500/20 bg-emerald-600 hover:bg-emerald-500 text-white transition-all"
-        >
-          {isLoading ? <Loader2 className="size-5 animate-spin" /> : 'Search'}
-        </Button>
+    <>
+      <div className="flex items-center gap-3 border-b px-5">
+        <Search size={20} className="text-muted-foreground" />
+        <input
+          autoFocus
+          aria-label="Company, ticker, forex or commodity"
+          aria-controls="stock-results"
+          aria-describedby={results.length ? `match-${activeIndex}` : undefined}
+          className="h-16 min-w-0 flex-1 outline-none placeholder:text-muted-foreground"
+          placeholder="Search stocks, forex or commodities"
+          maxLength={100}
+          autoComplete="off"
+          value={input}
+          onChange={event => { setInput(event.target.value); setHighlight(0) }}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              if (results[activeIndex]) open(results[activeIndex].symbol)
+              else setQuery(term)
+            }
+            if (results.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault()
+              const next = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length
+              setHighlight(next)
+              document.getElementById(`match-${next}`)?.scrollIntoView({ block: 'nearest' })
+            }
+          }}
+        />
+        {busy && <LoaderCircle size={17} className="animate-spin text-muted-foreground" />}
+        <Dialog.Close aria-label="Close search" className="icon-button"><X size={19} /></Dialog.Close>
       </div>
-
-      {/* Error Message */}
-      {error && (
-        <p className="text-sm text-destructive text-center flex items-center justify-center gap-2">
-          {error}
-        </p>
-      )}
-
-      {/* Search Results Dropdown */}
-      {results.length > 0 && (
-        <div className="absolute top-full left-0 right-0 z-50 mt-3 space-y-3 p-2 bg-black/40 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl">
-          {results.map((stock) => (
-            <Card
-              key={stock.symbol}
-              className="py-3 rounded-xl border-white/10 bg-white/5 hover:border-emerald-500/40 hover:bg-white/10 transition-all duration-200"
-            >
-              <CardContent className="flex items-center justify-between gap-4 p-4">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-lg tabular-nums text-white">{stock.symbol}</span>
-                    <Badge variant="outline" className="text-[10px] uppercase tracking-wider rounded-md border-white/20 text-muted-foreground">
-                      {stock.sector || 'N/A'}
-                    </Badge>
-                  </div>
-                  <p className="text-sm text-muted-foreground truncate mt-0.5">
-                    {stock.name}
-                  </p>
-                </div>
-                <div className="flex items-center gap-6">
-                  <div className="text-right">
-                    <p className="font-mono font-semibold text-lg tabular-nums text-white">
-                      {stock.price !== null && stock.price !== undefined ? `${stock.currencySymbol || '$'}${stock.price.toFixed(2)}` : 'N/A'}
-                    </p>
-                    {stock.change !== null && (
-                      <p
-                        className={cn(
-                          'text-xs flex items-center justify-end gap-1 font-medium tabular-nums',
-                          stock.change >= 0 ? 'text-emerald-400' : 'text-red-400'
-                        )}
-                      >
-                        {stock.change >= 0 ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
-                        {stock.change >= 0 ? '+' : ''}{stock.change.toFixed(2)}%
-                      </p>
-                    )}
-                  </div>
-                  <div className="text-right text-xs hidden sm:block">
-                    <p className="text-muted-foreground">Market Cap</p>
-                    <p className="font-semibold tabular-nums text-white">
-                      {formatMarketCapValue(stock.marketCap, stock.currencySymbol || '$')}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant={selectedStocks.includes(stock.symbol) ? 'secondary' : 'default'}
-                    className={cn(
-                      "rounded-lg font-medium transition-all",
-                      selectedStocks.includes(stock.symbol) ? "bg-white/10 text-white border-white/20" : "bg-emerald-600 hover:bg-emerald-500 text-white"
-                    )}
-                    onClick={() => {
-                      if (selectedStocks.includes(stock.symbol)) {
-                        onRemoveStock(stock.symbol)
-                      } else {
-                        onAddStock(stock.symbol)
-                      }
-                    }}
-                    disabled={
-                      !selectedStocks.includes(stock.symbol) &&
-                      selectedStocks.length >= maxStocks
-                    }
-                  >
-                    {selectedStocks.includes(stock.symbol) ? (
-                      <>
-                        <X className="size-3.5 mr-1" />
-                        Remove
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="size-3.5 mr-1" />
-                        Add
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+      <div id="stock-results" className="min-h-0 overflow-auto p-2">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground" aria-live="polite">
+          {term ? <span>{busy ? 'Searching…' : 'Search results'}</span> : (
+            <div className="flex gap-3 font-medium">
+              <button aria-pressed={!showForex} onClick={() => { setShowForex(false); setHighlight(0) }}
+                className="py-1 aria-pressed:text-primary">Stocks</button>
+              <button aria-pressed={showForex} onClick={() => { setShowForex(true); setHighlight(0) }}
+                className="py-1 aria-pressed:text-primary">FX, gold &amp; oil</button>
+            </div>
+          )}
+          <span>Watchlist · {selectedStocks.length}/{maxStocks}</span>
         </div>
-      )}
-    </div>
+        {error && <p role="alert" className="px-3 py-2 text-sm text-warning">{error.message}</p>}
+        {full && <p className="px-3 pb-2 text-sm text-muted-foreground">Remove a symbol from your watchlist to add another.</p>}
+        {!busy && !error && !results.length && (
+          <p className="py-10 text-center text-sm text-muted-foreground">No matches. Try AAPL, RELIANCE.NS or EUR/USD.</p>
+        )}
+        {results.map((stock, index) => {
+          const saved = selectedStocks.includes(stock.symbol)
+          return (
+            <div id={`match-${index}`} key={stock.symbol} className="flex items-center gap-2 rounded-xl px-3 hover:bg-muted/70 data-[active=true]:bg-muted/70" data-active={index === activeIndex}>
+              <button onClick={() => open(stock.symbol)} className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left">
+                <StockLogo symbol={stock.symbol} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{stock.symbol} <span className="ml-1 text-xs font-normal text-muted-foreground">{stock.exchange}</span></span>
+                  <span className="block truncate text-xs text-muted-foreground">{stock.name}</span>
+                </span>
+                {stock.price != null && (
+                  <span className="hidden text-right text-sm sm:block">
+                    {formatQuote(stock.symbol, stock.price, stock.currencySymbol)}
+                    <span className={`block text-xs ${changeColor(stock.change)}`}>{percent(stock.change)}</span>
+                  </span>
+                )}
+              </button>
+              <button
+                disabled={saved || full}
+                className="inline-flex h-9 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-primary hover:bg-primary/20 disabled:bg-transparent disabled:text-muted-foreground"
+                aria-label={saved ? `${stock.symbol} saved` : `Add ${stock.symbol} to watchlist`}
+                onClick={() => addStock(stock.symbol)}
+              >
+                {saved ? <><Check size={15} />Saved</> : <><Plus size={15} />Add</>}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      <div className="flex items-center justify-between border-t px-5 py-3 text-xs text-muted-foreground">
+        <span>Select a symbol to view its chart</span>
+        <button className="font-medium text-primary" onClick={() => { setSearchOpen(false); router.push('/search') }}>View watchlist</button>
+      </div>
+    </>
+  )
+}
+
+export function SymbolSearch() {
+  const { searchOpen, setSearchOpen } = useWatchlist()
+  return (
+    <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
+        <Dialog.Content aria-describedby={undefined} className="fixed top-[9dvh] left-1/2 z-50 flex max-h-[82dvh] w-[min(94vw,590px)] -translate-x-1/2 flex-col rounded-2xl border bg-card shadow-2xl outline-none">
+          <Dialog.Title className="sr-only">Search markets</Dialog.Title>
+          <SearchResults />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

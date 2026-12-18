@@ -1,17 +1,33 @@
-export const APP_SECTIONS = [
-  { href: '/', label: 'Home' },
-  { href: '/search', label: 'Search' },
-  { href: '/compare', label: 'Comparison' },
-  { href: '/charts', label: 'Charts' },
-  { href: '/financials', label: 'Financials' },
-  { href: '/holders', label: 'Holders' },
-  { href: '/insights', label: 'Insights' },
-  { href: '/news', label: 'News' },
-  { href: '/backtesting', label: 'Backtesting' },
-  { href: '/ipo', label: 'IPO' },
-] as const
+import {
+  ArrowLeftRight, ChartCandlestick, ChartNoAxesCombined, FileChartColumn,
+  History, LayoutGrid, Newspaper, Rocket, Star, TrendingUp, UsersRound,
+} from 'lucide-react'
 
-export const ANALYSIS_SECTIONS = APP_SECTIONS.filter(
-  (section) =>
-    !['/', '/search', '/ipo'].includes(section.href)
-)
+export const NAV_GROUPS = [
+  {
+    title: 'Workspace',
+    items: [
+      { href: '/', label: 'Overview', icon: LayoutGrid },
+      { href: '/search', label: 'Watchlist', icon: Star },
+      { href: '/compare', label: 'Compare', icon: ArrowLeftRight },
+      { href: '/charts', label: 'Price charts', icon: ChartCandlestick },
+    ],
+  },
+  {
+    title: 'Research',
+    items: [
+      { href: '/forecast', label: 'Forecast', icon: TrendingUp },
+      { href: '/financials', label: 'Financials', icon: FileChartColumn },
+      { href: '/holders', label: 'Holders', icon: UsersRound },
+      { href: '/insights', label: 'Insights', icon: ChartNoAxesCombined },
+      { href: '/news', label: 'News', icon: Newspaper },
+    ],
+  },
+  {
+    title: 'Tools',
+    items: [
+      { href: '/backtesting', label: 'Backtesting', icon: History },
+      { href: '/ipo', label: 'IPO advisor', icon: Rocket },
+    ],
+  },
+]
