@@ -10,6 +10,7 @@ import { DataError } from '@/components/ui/data-error'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { changeColor } from '@/features/market/quotes'
+import { MarketPulse } from '@/features/market/market-pulse'
 import { useWatchlist } from '@/hooks/use-watchlist'
 import { swrFetcher } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
@@ -44,6 +45,9 @@ interface ForecastResponse {
     directionalAccuracyPct: number
     upFrequencyPct: number
     maePct: number
+    zeroMaePct: number
+    originalMaePct: number
+    originalDirectionPct: number
     baselineMaePct: number
   }
   curve: Array<{ date: string; strategy: number; buyHold: number }>
@@ -217,6 +221,7 @@ function Validation({ test }: { test: ForecastResponse['validation'] }) {
           <dd className="mt-1 flex flex-wrap items-baseline gap-x-3">
             <strong className="text-xl font-semibold">{formatValue(test.directionalAccuracyPct, '%', 1)}</strong>
             <span className="text-xs text-muted-foreground">Always predicting a rise · {formatValue(test.upFrequencyPct, '%', 1)}</span>
+            <span className="basis-full text-xs text-muted-foreground">Original model · {formatValue(test.originalDirectionPct, '%', 1)}</span>
           </dd>
         </div>
         <div>
@@ -224,13 +229,15 @@ function Validation({ test }: { test: ForecastResponse['validation'] }) {
           <dd className="mt-1 flex flex-wrap items-baseline gap-x-3">
             <strong className="text-xl font-semibold">{formatValue(test.maePct)} pp</strong>
             <span className="text-xs text-muted-foreground">Historical mean forecast · {formatValue(test.baselineMaePct)} pp</span>
+            <span className="basis-full text-xs text-muted-foreground">Original model · {formatValue(test.originalMaePct)} pp · No change · {formatValue(test.zeroMaePct)} pp</span>
           </dd>
         </div>
       </dl>
       <details className="border-t pt-4 text-sm">
         <summary className="w-fit cursor-pointer font-medium">How the model is tested</summary>
         <div className="mt-3 space-y-2 leading-relaxed text-muted-foreground">
-          <p>Ridge regression estimates returns between adjusted opening prices. Inputs include momentum over 5, 20, 60 and 120 sessions, distance from the 50-session moving average and 20-session volatility. Each forecast trains on past data only. The training window grows, and test periods do not overlap.</p>
+          <p>The original ridge model uses momentum, a 50-session moving average and 20-session volatility. The revised model adds position and breakouts relative to the prior 20-session range, plus unusual volume or tick activity where available. It limits extreme observations and shrinks predictions when data is scarce.</p>
+          <p>Each prediction uses completed daily bars. The training window grows, and test periods do not overlap. The separate 5-minute model uses completed intraday bars.</p>
           <p>The first fit uses {test.initialTrainingRows} training observations. The strategy takes a long position when the predicted return covers a round trip. Otherwise it stays in cash. Trading costs apply only when positions change. One basis point (bp) equals 0.01%.</p>
           <p>Mean absolute error measures the average size of a forecast miss in percentage points (pp). The benchmark uses the mean return available at each forecast date.</p>
         </div>
@@ -272,6 +279,7 @@ export function ForecastView() {
           <DataError error={error || 'Forecast unavailable.'} retry={() => mutate()} />
         ) : <Estimate data={data} />}
       </section>
+      <MarketPulse symbol={activeSymbol} />
       {data && !error && (
         <>
           <Performance data={data} />

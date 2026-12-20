@@ -55,6 +55,46 @@ class IpoTests(unittest.TestCase):
 
 
 class MarketTests(unittest.TestCase):
+    def test_commodity_model_retains_history_across_utc_midnight(self):
+        times = pd.date_range("2026-05-14 14:00", periods=145, freq="5min", tz="UTC")
+        bars = pd.DataFrame(
+            {"Open": 99, "High": 102, "Low": 98, "Close": 100, "Ticks": 30},
+            index=times,
+        )
+        for cache in (main.activity_bars, main.commodities._intraday):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+        with patch.object(main.commodities, "_bars", return_value=bars) as fetch:
+            quotes = main.commodities.minutes("XAUUSD")
+            activity, _, _ = main.activity_bars("XAUUSD")
+            fetch.assert_called_once_with("XAUUSD", "5m")
+        self.assertEqual(len(quotes), 25)
+        self.assertEqual(quotes.attrs["previousClose"], 100)
+        self.assertEqual(quotes.attrs["observedAt"], activity.attrs["observedAt"])
+        now = times[-1] + pd.Timedelta(minutes=1)
+        activity = activity.copy()
+        activity.attrs["observedAt"] = now
+        pulse = main.volume.pulse(activity, pd.DataFrame(), now, ticks=True)
+        self.assertEqual(pulse["sessionVolume"], 25 * 30)
+        self.assertIsNotNone(pulse["model"])
+        self.assertIsNotNone(pulse["model"]["changePct"])
+
+    def test_activity_timestamps_the_snapshot_before_requesting_quotes(self):
+        main.activity_bars.cache_clear()
+        self.addCleanup(main.activity_bars.cache_clear)
+
+        def history(**kwargs):
+            return pd.DataFrame({"Close": [100]}, index=[pd.Timestamp.now(tz="UTC")])
+
+        with patch.object(main.yf, "Ticker") as ticker:
+            ticker.return_value.history.side_effect = history
+            ticker.return_value.history_metadata = {}
+            frame, _, _ = main.activity_bars("EXAMPLE")
+            cached, _, _ = main.activity_bars("EXAMPLE")
+            ticker.return_value.history.assert_called_once()
+        self.assertLessEqual(frame.attrs["observedAt"], frame.index[0])
+        self.assertEqual(frame.attrs["observedAt"], cached.attrs["observedAt"])
+
     def test_commodity_quotes_survive_missing_daily_history(self):
         bars = pd.DataFrame(
             {"High": [82], "Low": [78], "Close": [80]},
@@ -94,7 +134,9 @@ class MarketTests(unittest.TestCase):
             "trailingPE": 20,
             "forwardPE": -5,
         }
-        result = main.build_recommendation_payload("EXAMPLE", info, None, pd.DataFrame())
+        result = main.build_recommendation_payload(
+            "EXAMPLE", info, None, pd.DataFrame()
+        )
         self.assertIsNone(result["metrics"]["roe"])
         self.assertEqual(result["metrics"]["debtToEquity"], -0.5)
         self.assertEqual(result["longTerm"]["score"], 0)

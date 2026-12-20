@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect } from 'react'
+import { createContext, useCallback, useContext, useEffect } from 'react'
 import useSWR from 'swr'
 import type { Account } from '@/lib/auth/google'
 
@@ -37,15 +37,17 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('storage', onStorage)
   }, [mutate])
 
-  async function refresh() {
-    const session = await mutate()
+  // Keep the callback stable so a background revalidation cannot replace the
+  // active Google button's nonce while its popup is open.
+  const refresh = useCallback(async () => {
+    const session = await mutate(fetchSession('/auth/session'), { revalidate: false })
     try {
       localStorage.setItem(changeKey, String(Date.now()))
     } catch {
       // Private browsing can restrict storage. Focus also revalidates the session.
     }
     return session
-  }
+  }, [mutate])
 
   return (
     <AccountContext.Provider value={{

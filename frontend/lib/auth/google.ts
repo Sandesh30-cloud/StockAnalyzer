@@ -16,7 +16,7 @@ export interface Account {
 export function authConfig() {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
   const key = new TextEncoder().encode(process.env.AUTH_SECRET?.trim() ?? '')
-  if (!clientId?.endsWith('.apps.googleusercontent.com') || key.length < 32) return null
+  if (!clientId || !/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) || key.length < 32) return null
   return { clientId, key }
 }
 
@@ -50,7 +50,7 @@ export async function verifyGoogle(
     maxTokenAge: '10m',
     clockTolerance: 5,
   })
-  if (payload.nonce !== nonce || !payload.sub || payload.email_verified !== true ||
+  if (payload.nonce !== nonce || typeof payload.sub !== 'string' || !payload.sub || payload.email_verified !== true ||
     typeof payload.email !== 'string' || !payload.email ||
     (payload.azp !== undefined && payload.azp !== clientId)) {
     throw new Error('Invalid Google identity')
@@ -80,7 +80,7 @@ export async function readSession(token: string | undefined, config: Config | nu
     const { payload } = await jwtVerify(token, config.key, {
       algorithms: ['HS256'], issuer, audience: config.clientId, requiredClaims: ['exp', 'iat', 'sub'],
     })
-    if (!payload.sub || typeof payload.name !== 'string' || typeof payload.email !== 'string') return null
+    if (typeof payload.sub !== 'string' || !payload.sub || typeof payload.name !== 'string' || typeof payload.email !== 'string') return null
     return { id: payload.sub, name: payload.name, email: payload.email }
   } catch {
     return null

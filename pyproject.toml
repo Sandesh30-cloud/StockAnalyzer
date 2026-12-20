@@ -1,7 +1,10 @@
 [project]
 name = "stockanalyzer"
 version = "0.1.0"
-description = "Add your description here"
+description = "StockAnalyzer market research dashboard and local API"
 readme = "README.md"
-requires-python = ">=3.13"
-dependencies = []
+requires-python = ">=3.12"
+dependencies = ["stock-analysis-backend"]
+
+[tool.uv.sources]
+stock-analysis-backend = { path = "backend", editable = true }

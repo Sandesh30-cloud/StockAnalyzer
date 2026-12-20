@@ -54,6 +54,23 @@ class TradeTests(unittest.TestCase):
         self.assertEqual(stats["winRatePct"], 0)
         self.assertAlmostEqual(stats["drawdownPct"], -0.1001, places=2)
 
+    def test_short_wipeout_prevents_recovery_in_every_cost_scenario(self):
+        stats, curve = simulate(opens(100, 201, 90, 110), np.array([-1, -1, 1]), 10, 0)
+        np.testing.assert_equal(curve[1:], -100)
+        self.assertEqual(stats["trades"], 1)
+        self.assertEqual(stats["netReturnPct"], -100)
+        self.assertEqual(stats["grossReturnPct"], -100)
+        self.assertEqual(stats["doubleCostReturnPct"], -100)
+        self.assertEqual(stats["breakEvenBps"], 0)
+
+    def test_higher_fees_can_exhaust_equity_before_the_trade_exits(self):
+        stats, _ = simulate(opens(100, 199.85, 90), np.array([-1, -1]), 10, 365)
+        self.assertEqual(stats["grossReturnPct"], 10)
+        self.assertGreater(stats["netReturnPct"], 0)
+        self.assertEqual(stats["doubleCostReturnPct"], -100)
+        # 15 bps of equity remain on Monday before the entry fee and 3 days' carry.
+        self.assertAlmostEqual(stats["breakEvenBps"], 12, delta=0.001)
+
     def test_cash_pays_no_costs_or_financing(self):
         stats, curve = simulate(opens(100, 50, 110), np.zeros(2), 20, 365)
         np.testing.assert_equal(curve, 0)

@@ -2,6 +2,21 @@
 
 StockAnalyzer is a market research dashboard built with FastAPI and Next.js. It tracks stocks, currency pairs, gold and US crude oil. Use Forecast to compare a statistical trading rule against buy-and-hold after costs. Insights uses a separate rule-based score for fundamentals, price trends and news.
 
+## Intraday and options
+
+Open **Intraday & options** at `/intraday` for NIFTY. Select BANKNIFTY or search the 218-stock NSE F&O list. From Stock selection, open any NSE stock chart and select **Intraday & options** for the same underlying.
+
+- **Underlying** displays the last completed one-minute bar and switchable 1m and 5m charts. The public Yahoo Finance feed may lag. The page checks for updates every 20 seconds during its weekday monitoring window. Prices, events and option reports each have their own timestamps.
+- **Alerts** watch the selected symbol while this page is visible. A fresh quote must be at most 90 seconds old and follow the previous minute without a gap or a provider change. The app pauses alerts in session review, on failed updates and on delayed data. It monitors the regular 09:15–15:30 IST underlying window. This fixed window does not cover all special sessions, auctions or derivatives trading hours. Chart labels mark bar starts and event times mark closes.
+- **Session events** track completed five-minute closes outside the 09:15–09:30 opening range, order block confirmations, first touches and invalidations, and volume bursts at least twice the preceding 20 bars' average. Indices have no share-volume signal. An optional price alert triggers once on a one-minute close crossing the chosen level. Switching symbols or leaving the page clears it.
+- **Options** work without a broker using the [NSE closing report](https://www.nseindia.com/all-reports-derivatives). The chain centers on the report's own underlying spot, which can differ from the latest minute. Closing premiums, volume in contracts and open interest in underlying units are historical. No premium is shown for a contract with no trades that day. Check the [NSE option chain](https://www.nseindia.com/option-chain) separately for current quotes. Choose an expiry and a call or put. For a hypothetical long position, enter per-unit entry and exit premiums, lots and total round-trip charges. Break-even is the exit premium per unit rounded up to a paisa, before tick-size rounding. Fees start at zero. This tool places no orders.
+
+To enable optional broker snapshots on a private instance, set `UPSTOX_ACCESS_TOKEN` in the **backend process environment** and restart the API. Keep the token out of client code and source control. The integration reads [Upstox intraday candles](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/) and [put/call chains](https://upstox.com/developer/api-documentation/get-pc-option-chain/). Broker chain polling is every 15 seconds during the weekday monitoring window. The timestamp is the retrieval time. Individual quotes can be older. OI and volume preserve the provider’s quantities. On failure the app labels any fallback to public prices or the NSE report.
+
+API examples include `GET /intraday/NIFTY`, `GET /intraday/SBIN.NS` and `GET /option-chain/BANKNIFTY`. Pass a listed `expiry=YYYY-MM-DD` query parameter for a specific expiry.
+
+**After a feed interruption**, the dashboard retries temporary errors while the tab is visible and online. Hiding the page or losing the feed resets the alert comparison. A new pair of consecutive closes is required. The option planner keeps entries for the same symbol, expiry, strike and side across data source changes. A change in lot size pauses estimates until you accept the new size.
+
 ## Forex and commodities
 
 Open **FX, gold & oil** on the overview, or search for a symbol with Cmd+K or Ctrl+K.
@@ -18,11 +33,51 @@ The [Biquote feed](https://biquote.io/docs/) provides five-minute candles for th
 
 Choose 5 or 20 sessions and enter the trading cost per side in basis points. The default is 10 bps (0.10%). In the API, use `GET /forecast/XAUUSD?horizon=5&cost_bps=10`.
 
-- The model estimates the return from the first open after a completed daily bar to the open one horizon later. Features include momentum over 5, 20, 60 and 120 bars, the distance from a 50-bar moving average, and 20-bar volatility.
-- For each forecast, training uses only returns whose exit price was already observable. The model standardizes features on those observations and fits ridge regression with a fixed penalty of 0.35 on the mean squared error scale. The training set expands, while test windows never overlap.
+- The model estimates the return from the next open to the open 5 or 20 sessions later. It tracks momentum over 5, 20, 60 and 120 bars, distance from a 50-bar moving average, 20-bar volatility, position in the prior 20-session range and breakouts. It also measures changes in share volume or broker tick counts against the previous 20 sessions when available.
+- Each fit uses only returns whose exit price was observable at the forecast close. The ridge model limits outliers using the training sample and shrinks estimates toward zero when independent observations are scarce. The training set expands while test windows never overlap.
 - The initial fit uses 504 observations for stocks and currency pairs, and 126 for the shorter commodity feed. The minimum evaluation sample is 24 windows or 10 for commodities. The estimated range adds the 10th and 90th percentiles of historical forecast errors to the current forecast. Small samples make these estimates particularly uncertain.
 - The simulation takes an unleveraged long position when the estimate covers entry and exit costs. Otherwise it holds cash at zero interest. Both strategies incur costs on actual changes in exposure and at liquidation. Drawdown uses daily opening prices. Taxes, leverage, overnight financing, contract roll costs and FX conversion are excluded.
-- Check both cumulative return and maximum drawdown against buy-and-hold. Compare direction accuracy to always predicting a rise and mean absolute error to the expanding historical mean. Historical simulations are hypothetical and offer no guarantee of future profits.
+- Compare returns and drawdowns against buy-and-hold. The model evaluation compares errors against the original six-feature model, the historical mean and a prediction of no change. Check direction accuracy separately. A lower average error can coincide with fewer correct direction calls.
+
+## Intraday activity and rising volume
+
+**Forecast** shows support and resistance from the previous 20 sessions, the previous session's pivot and a weighted session price. The activity panel polls every 15 seconds during active trading. Data can be delayed. Stocks use reported share volume. Gold and oil use broker quote updates, labeled as ticks.
+
+The five-minute model uses completed bars with uninterrupted lookbacks and measures historical error against a prediction of no change. Gold and oil retain earlier sessions for training across UTC midnight. Session totals and charts still use the latest UTC day. A bar that was forming at retrieval needs a new observation after its close before it can enter training, volume rankings or alerts. To inspect the raw data, use `GET /pulse/AAPL`.
+
+**Rising volume** ranks the US and NSE presets or your watchlist every minute. It compares cumulative volume over completed five-minute intervals with the same clock intervals in up to four preceding sessions. At least two comparable sessions are required. Use `GET /volume-growth?symbols=AAPL,MSFT` for the underlying rows and missing symbols.
+
+## Order blocks and liquidity
+
+Open **Order blocks** at `/order-blocks`. Choose NSE F&O, US stocks, FX, gold & oil or the watchlist. Select a sector to filter rankings, open any dot or row to inspect the five-minute chart, and step between symbols with the arrows. The board shows the top 20 on each side by default. Expand the lists for more results. Select **Shortlist** to see up to three names per side with at most two from the same sector, excluding delayed quotes and opening gaps larger than twice the usual range.
+
+The scanner uses [OrderBlock's public ranking rule](https://order-block.com/disclosures) as a starting point. We use the high-to-low range divided by the open as the daily movement measure. We average over completed sessions in the previous 50 calendar days, requiring at least ten observations. A directional move must extend more than twice as far from the open as the opposite move, with the latest close still on that side. A one-sided excursion equal to the usual daily range scores 1×. Two-sided moves score zero. The market map and equal-weight sector averages show the change from the previous close, which includes the overnight gap.
+
+The [218-stock snapshot](backend/nse_universe.py) identifies NSE shares with listed futures and options as of December 18, 2026. Membership and sector labels are static. The scan uses underlying prices. One-minute Yahoo Finance data feeds the stock and FX rankings. Biquote supplies five-minute gold and crude data. Scans load in batches of up to 12 and refresh about once per minute during trading. Check the timestamps and coverage count. The feeds can lag or limit requests.
+
+Five-minute charts use completed bars. A close outside the previous 6–20 bars with a body of at least 0.8 times their average true range marks the most recent opposite candle within six bars. A later close through its far edge invalidates that zone. A wick through one extreme followed by a close inside the range marks a possible sweep. Structure resets after gaps. The secondary 0–100 momentum score covers the latest 12 bars at most. Broker tick activity is labeled separately. Session strength uses prices alone. The scanner cannot identify traders or observe individual orders.
+
+The liquidity overlay shows up to two untouched swing prices beyond the active zone and current close. Two candles on each side confirm each swing. The scenario assumes a fill at the near edge of the block. It divides the potential gain at the swing price after fees by the loss at the far edge including fees. The default is 10 bps per fill. This is a hypothetical price comparison with no estimate of fill probability or profitability.
+
+API examples include `GET /order-blocks/universe`, `GET /order-blocks?symbols=SBIN.NS,INFY.NS` and `GET /order-blocks/XAUUSD`.
+
+Active quotes leave the shortlist and stock selection rankings when a scan fails or the last close reaches two intervals of age. Closed sessions remain available for review.
+
+## Stock selection
+
+Open **Stock selection** at `/stock-selection` and choose NSE F&O, US stocks, FX, gold & oil or your watchlist. Compare each symbol's movement from its session open. Point to a line or tile to highlight the symbol, or use the arrow keys on the chart and press Enter. Search by name or ticker to open a chart even if it falls outside the top 20.
+
+Each side displays up to 20 leaders by session strength. The tiles show change from the open. Each bar's volume is assigned to one of 18 bands using the average of its high, low and close. The midpoint of the busiest band estimates the peak activity price. Gold and oil use broker tick counts. If activity data is unavailable, the tile shows the price path instead.
+
+Focus cards show change from the prior close. Up to three stocks qualify per side after sector and opening gap checks. **Retested** requires an active five-minute zone in the same direction as the session and a later candle touching it. The chart marks the first such touch and reports the time that candle closed. The card omits the reward estimate if the zone opposes the session move. Open a chart to adjust the assumed cost per fill.
+
+**OI build-up** uses [NSE end-of-day futures reports](https://www.nseindia.com/all-reports-derivatives). The scanner totals open interest over stock futures expiries shared by two reports and compares closing prices for the nearest shared expiry. Rising interest with a rising futures price is labeled long build-up, and rising interest with a falling price is labeled short build-up. These labels are estimates. The filter and cards require a report matching the price session date. Prior reports can still be inspected with their dates in the chart. Intraday scanning works independently of report availability.
+
+Use `GET /order-blocks?symbols=FORTIS.NS,TATAELXSI.NS&flow=true` for session paths, profiles and levels. `GET /futures-oi` returns the separate dated futures data.
+
+## Trading journal
+
+Select **Log trade** from a chart or open `/journal`. Enter a closed trade in units including any lot multiplier. Include the combined cost of both fills in the selected currency. The calendar groups realized results by exit date and currency. Use setup tags to compare results. Records stay in the current browser under separate guest and signed-in account keys. Clearing browser storage deletes them. The journal places no orders.
 
 ## What It Does
 
@@ -106,6 +161,10 @@ Instead, the "AI" part is implemented from scratch in Python:
 
 ## Backtesting
 
+For XAUUSD and USOIL, **Backtesting** compares seven rules with buy-and-hold using direct daily prices. It ranks strategies on an earlier validation window and reports the selected strategy's performance on a separate, later window. Costs apply at entry and exit. Financing accrues over calendar days. See the [commodity report](reports/commodity-backtest.md) for test dates, cost assumptions, drawdowns, trade counts and forecast errors. These simulations cannot establish future profitability.
+
+The simulator checks available equity at each daily open for every cost scenario. If equity reaches zero, that scenario stays at zero even when prices recover later. The simulation cannot detect losses between daily opens.
+
 The project includes a Python backtesting engine for a trend-following strategy built on:
 
 - `SMA20`
@@ -176,11 +235,14 @@ StockAnalyzer/
 
 ### 1. Run the backend
 
+From the repository root, install the backend with Python 3.12 or later and start the API.
+
 ```bash
-cd backend
-pip install -e .
-python3 -m uvicorn main:app --reload --port 8000
+python3 -m pip install -e ./backend
+python3 -B main.py
 ```
+
+For auto-reload, use `python3 -B -m uvicorn main:app --reload --port 8000` from the same directory. Repeat the editable install after pulling changes to the backend module list.
 
 ### 2. Run the frontend
 
@@ -194,20 +256,23 @@ Open [http://localhost:3000](http://localhost:3000). Keep the backend running on
 port 8000 so the local `/api` proxy can reach it. To preview the production build,
 run `npm run build` followed by `npm start` in the frontend directory.
 
+Guest access works by default. Follow the [Google sign-in guide](frontend/GOOGLE_AUTH.md) to enable account sessions. Each account has its own watchlist in the current browser.
+
 ### 3. Run the CLI
 
-You can also analyze up to 3 stocks directly from the terminal:
+To analyze up to three stocks from the repository root, run the CLI or its installed shortcut.
 
 ```bash
-cd backend
-python3 cli.py AAPL MSFT GOOGL
+python3 -B -m backend.cli AAPL MSFT GOOGL
+# or
+market-assistant AAPL MSFT GOOGL
 ```
 
 ## Dashboard
 
-- **Workspace** includes Overview, Watchlist, Compare and Price charts.
-- **Research** includes Forecast, Financials, Holders, Insights and News.
-- **Tools** includes Backtesting and IPO advisor.
+- **Workspace** includes Overview, Intraday & options, Stock selection, Order blocks, Watchlist, Compare and Price charts.
+- **Research** includes Forecast, Rising volume, Financials, Holders, Insights and News.
+- **Tools** includes Backtesting, Trading journal, IPO advisor and Astrology. The astrology calendar groups historical returns by lunar phase for entertainment. It has no effect on forecasts, scores or trades.
 
 ## Demo
 
@@ -224,10 +289,11 @@ Run the offline backend tests from the repository root.
 python3 -B -m unittest discover -s backend
 ```
 
-Build the frontend with TypeScript checks enabled.
+Run the offline sign-in, journal, stock selection, intraday, option pricing and order-block tests on Node 22.18+ or 24+ and build the frontend with TypeScript checks enabled.
 
 ```bash
 cd frontend
+npm test
 npm run build
 ```
 

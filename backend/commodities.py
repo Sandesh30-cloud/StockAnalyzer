@@ -32,6 +32,8 @@ def _bars(symbol: str, interval: str) -> pd.DataFrame:
         raise ValueError(f"Invalid {symbol} price series")
     # Broker tick counts do not represent traded volume.
     frame["Volume"] = 0
+    if "tickVolume" in bars:
+        frame["Ticks"] = pd.to_numeric(bars["tickVolume"], errors="coerce").to_numpy()
     return frame[~frame.index.duplicated()].sort_index()
 
 
@@ -49,17 +51,22 @@ def daily(symbol: str) -> pd.DataFrame:
     return _daily(symbol, pd.Timestamp.now(tz="UTC").normalize()).copy()
 
 
-@cached(TTLCache(maxsize=2, ttl=45), condition=Condition())
+@cached(TTLCache(maxsize=2, ttl=15), condition=Condition())
 def _intraday(symbol: str) -> pd.DataFrame:
+    observed_at = pd.Timestamp.now(tz="UTC")
     frame = _bars(symbol, "5m")
+    frame.attrs["observedAt"] = observed_at
+    return frame
+
+
+def minutes(symbol: str, *, full_history: bool = False) -> pd.DataFrame:
+    """Keep earlier sessions for the model and show only the latest UTC day on charts."""
+    frame = _intraday(symbol)
+    if full_history:
+        return frame.copy()
     start = frame.index[-1].normalize()
     previous = frame.loc[frame.index < start, "Close"]
     latest = frame.loc[frame.index >= start].copy()
     if not previous.empty:
         latest.attrs["previousClose"] = float(previous.iloc[-1])
     return latest
-
-
-def minutes(symbol: str) -> pd.DataFrame:
-    """Return five-minute bars for the latest UTC day, including its live bar."""
-    return _intraday(symbol).copy()

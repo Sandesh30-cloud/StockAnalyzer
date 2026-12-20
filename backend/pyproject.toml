@@ -21,4 +21,4 @@ dependencies = [
 market-assistant = "cli:main"
 
 [tool.setuptools]
-py-modules = ["cli", "main", "forecast", "commodities", "strategies"]
+py-modules = ["cli", "main", "forecast", "commodities", "strategies", "volume", "order_blocks", "liquidity", "nse_universe", "terminal", "selection", "futures_oi", "nse_intraday", "nse_options", "upstox_data"]

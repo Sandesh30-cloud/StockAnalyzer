@@ -8,6 +8,7 @@ import { DataError } from '@/components/ui/data-error'
 import { Skeleton } from '@/components/ui/skeleton'
 import { NewsList } from '@/features/market/news-list'
 import { QuoteChart } from '@/features/market/quote-chart'
+import { MarketPulse } from '@/features/market/market-pulse'
 import { asOf, benchmarks, changeColor, forex, formatQuote, popular, useMarket, type Quote } from '@/features/market/quotes'
 import { Sparkline } from '@/features/market/sparkline'
 import { StockList, type MarketTab } from '@/features/market/stock-list'
@@ -96,6 +97,7 @@ export default function HomePage() {
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           {time && <span>{main.isSnapshot ? 'Snapshot' : main.error ? 'Last quote' : 'As of'} {asOf(time, main.isSnapshot || !!main.error || !open)}</span>}
+          <Link href="/intraday" className="inline-flex items-center gap-1.5 font-medium text-primary">Intraday &amp; options <ArrowRight size={15} /></Link>
           <button onClick={refresh} disabled={refreshing} className="icon-button size-8 border bg-card" aria-label="Refresh market data" title="Refresh market data">
             <RefreshCw size={15} className={cn(refreshing && 'animate-spin')} />
           </button>
@@ -116,6 +118,9 @@ export default function HomePage() {
       <div className="grid min-w-0 gap-4 min-[960px]:grid-cols-[minmax(0,1.9fr)_minmax(316px,1fr)] xl:gap-5">
         <QuoteChart quote={quote} loading={market.isValidating} retry={market.refresh} />
         <StockList quotes={quotes} tab={tab} onTabChange={setTab} />
+        <div className="col-span-full min-w-0">
+          <MarketPulse symbol={activeSymbol} />
+        </div>
         <section className="panel space-y-5 p-5 sm:p-6">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-semibold tracking-tight sm:text-[17px]">Latest news <span className="ml-1 text-sm font-normal text-muted-foreground">· {activeSymbol}</span></h2>

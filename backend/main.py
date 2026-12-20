@@ -1,7 +1,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from io import StringIO
 from threading import Condition
 from urllib.parse import quote_plus
@@ -19,20 +19,59 @@ from pydantic import BaseModel, ConfigDict, Field
 from yfinance.exceptions import YFException
 
 if __package__:
-    from . import commodities
+    from . import (
+        commodities,
+        futures_oi,
+        liquidity,
+        nse_intraday,
+        nse_options,
+        nse_universe,
+        order_blocks,
+        terminal,
+        upstox_data,
+        volume,
+    )
     from .forecast import build_forecast
+    from .strategies import build_comparison
 else:
     import commodities
+    import futures_oi
+    import liquidity
+    import nse_intraday
+    import nse_options
+    import nse_universe
+    import order_blocks
+    import terminal
+    import upstox_data
+    import volume
     from forecast import build_forecast
+    from strategies import build_comparison
 
 app = fastapi.FastAPI(title="Stock Analysis API")
 market_workers = ThreadPoolExecutor(max_workers=6)
-PROVIDER_ERRORS = (YFException, RequestException, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError)
+PROVIDER_ERRORS = (
+    YFException,
+    RequestException,
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    IndexError,
+    AttributeError,
+)
 
 # Keep the user's trading symbols stable across history, comparison and analysis.
 MARKETS = {
-    "XAUUSD": ("Gold / USD", "GC=F", "COMEX gold futures (GC=F) · USD per troy ounce · Spot proxy"),
-    "USOIL": ("WTI crude oil", "CL=F", "NYMEX WTI futures (CL=F) · USD per barrel · Oil proxy"),
+    "XAUUSD": (
+        "Gold / USD",
+        "GC=F",
+        "COMEX gold futures (GC=F) · USD per troy ounce · Spot proxy",
+    ),
+    "USOIL": (
+        "WTI crude oil",
+        "CL=F",
+        "NYMEX WTI futures (CL=F) · USD per barrel · Oil proxy",
+    ),
     "EURUSD": ("Euro / US dollar", "EURUSD=X", "USD per euro"),
     "GBPUSD": ("Pound / US dollar", "GBPUSD=X", "USD per British pound"),
     "USDJPY": ("US dollar / Yen", "JPY=X", "JPY per US dollar"),
@@ -65,13 +104,39 @@ app.add_middleware(
 )
 
 POSITIVE_NEWS_TERMS = {
-    "beat", "growth", "surge", "gain", "record", "upgrade", "bullish", "profit",
-    "strong", "expand", "rebound", "outperform", "innovation", "partnership", "approval",
+    "beat",
+    "growth",
+    "surge",
+    "gain",
+    "record",
+    "upgrade",
+    "bullish",
+    "profit",
+    "strong",
+    "expand",
+    "rebound",
+    "outperform",
+    "innovation",
+    "partnership",
+    "approval",
 }
 
 NEGATIVE_NEWS_TERMS = {
-    "miss", "drop", "fall", "weak", "downgrade", "bearish", "lawsuit", "risk",
-    "decline", "warning", "cut", "loss", "slowdown", "investigation", "recall",
+    "miss",
+    "drop",
+    "fall",
+    "weak",
+    "downgrade",
+    "bearish",
+    "lawsuit",
+    "risk",
+    "decline",
+    "warning",
+    "cut",
+    "loss",
+    "slowdown",
+    "investigation",
+    "recall",
 }
 
 
@@ -95,13 +160,13 @@ def format_number(value, decimals=2):
         return None
     if isinstance(value, (int, float)):
         if abs(value) >= 1e12:
-            return f"{value/1e12:.{decimals}f}T"
+            return f"{value / 1e12:.{decimals}f}T"
         elif abs(value) >= 1e9:
-            return f"{value/1e9:.{decimals}f}B"
+            return f"{value / 1e9:.{decimals}f}B"
         elif abs(value) >= 1e6:
-            return f"{value/1e6:.{decimals}f}M"
+            return f"{value / 1e6:.{decimals}f}M"
         elif abs(value) >= 1e3:
-            return f"{value/1e3:.{decimals}f}K"
+            return f"{value / 1e3:.{decimals}f}K"
         return round(value, decimals)
     return value
 
@@ -255,7 +320,11 @@ def compute_52_week_range(hist: pd.DataFrame):
     low_52w = float(low_series.min())
     current = float(close_series.iloc[-1])
 
-    if not all(np.isfinite([high_52w, low_52w, current])) or high_52w <= low_52w or high_52w == 0:
+    if (
+        not all(np.isfinite([high_52w, low_52w, current]))
+        or high_52w <= low_52w
+        or high_52w == 0
+    ):
         return None
     if high_52w < current:
         return None
@@ -318,11 +387,13 @@ def analyze_news_articles(articles: list[dict]) -> list[dict]:
         positive_matches = sum(1 for token in tokens if token in POSITIVE_NEWS_TERMS)
         negative_matches = sum(1 for token in tokens if token in NEGATIVE_NEWS_TERMS)
         sentiment_score = positive_matches - negative_matches
-        analyzed.append({
-            **article,
-            "sentiment": classify_sentiment_score(sentiment_score),
-            "sentimentScore": sentiment_score,
-        })
+        analyzed.append(
+            {
+                **article,
+                "sentiment": classify_sentiment_score(sentiment_score),
+                "sentimentScore": sentiment_score,
+            }
+        )
     return analyzed
 
 
@@ -385,8 +456,12 @@ def compute_trend_metrics(hist: pd.DataFrame) -> dict:
             volume_trend = float((recent_vol / older_vol - 1) * 100)
 
     return {
-        "priceChange1m": round(price_change_1m, 2) if price_change_1m is not None else None,
-        "priceChange3m": round(price_change_3m, 2) if price_change_3m is not None else None,
+        "priceChange1m": round(price_change_1m, 2)
+        if price_change_1m is not None
+        else None,
+        "priceChange3m": round(price_change_3m, 2)
+        if price_change_3m is not None
+        else None,
         "volumeTrend": round(volume_trend, 2) if volume_trend is not None else None,
         "sma20": round(sma_20, 6) if sma_20 is not None else None,
         "sma50": round(sma_50, 6) if sma_50 is not None else None,
@@ -423,7 +498,9 @@ def get_trend_label(metrics: dict) -> str:
     return "Sideways"
 
 
-def build_recommendation_payload(symbol: str, info: dict, balance_sheet: pd.DataFrame | None, hist: pd.DataFrame) -> dict:
+def build_recommendation_payload(
+    symbol: str, info: dict, balance_sheet: pd.DataFrame | None, hist: pd.DataFrame
+) -> dict:
     pe = safe_get(info, "trailingPE")
     forward_pe = safe_get(info, "forwardPE")
     roe = get_roe(info, balance_sheet)
@@ -439,36 +516,78 @@ def build_recommendation_payload(symbol: str, info: dict, balance_sheet: pd.Data
 
     if roe is not None:
         if roe > 15:
-            long_term_signals.append({"type": "positive", "message": f"Strong ROE of {roe:.1f}% indicates efficient use of equity"})
+            long_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Strong ROE of {roe:.1f}% indicates efficient use of equity",
+                }
+            )
             long_term_score += 2
         elif roe > 10:
-            long_term_signals.append({"type": "neutral", "message": f"Moderate ROE of {roe:.1f}%"})
+            long_term_signals.append(
+                {"type": "neutral", "message": f"Moderate ROE of {roe:.1f}%"}
+            )
             long_term_score += 1
         else:
-            long_term_signals.append({"type": "negative", "message": f"Low ROE of {roe:.1f}% may indicate inefficiency"})
+            long_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"Low ROE of {roe:.1f}% may indicate inefficiency",
+                }
+            )
             long_term_score -= 1
 
     if debt_to_equity is not None and debt_to_equity >= 0:
         if debt_to_equity < 0.5:
-            long_term_signals.append({"type": "positive", "message": f"Low debt-to-equity ratio of {debt_to_equity:.2f} indicates financial stability"})
+            long_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Low debt-to-equity ratio of {debt_to_equity:.2f} indicates financial stability",
+                }
+            )
             long_term_score += 2
         elif debt_to_equity < 1:
-            long_term_signals.append({"type": "neutral", "message": f"Moderate debt-to-equity ratio of {debt_to_equity:.2f}"})
+            long_term_signals.append(
+                {
+                    "type": "neutral",
+                    "message": f"Moderate debt-to-equity ratio of {debt_to_equity:.2f}",
+                }
+            )
             long_term_score += 1
         else:
-            long_term_signals.append({"type": "negative", "message": f"High debt-to-equity ratio of {debt_to_equity:.2f} may pose risks"})
+            long_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"High debt-to-equity ratio of {debt_to_equity:.2f} may pose risks",
+                }
+            )
             long_term_score -= 1
 
     if pe is not None and forward_pe is not None and min(pe, forward_pe) > 0:
         if forward_pe < pe:
-            long_term_signals.append({"type": "positive", "message": f"Forward P/E ({forward_pe:.1f}) lower than trailing P/E ({pe:.1f}) suggests expected earnings growth"})
+            long_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Forward P/E ({forward_pe:.1f}) lower than trailing P/E ({pe:.1f}) suggests expected earnings growth",
+                }
+            )
             long_term_score += 1
         elif forward_pe > pe * 1.2:
-            long_term_signals.append({"type": "negative", "message": f"Forward P/E ({forward_pe:.1f}) higher than trailing P/E ({pe:.1f}) suggests expected earnings decline"})
+            long_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"Forward P/E ({forward_pe:.1f}) higher than trailing P/E ({pe:.1f}) suggests expected earnings decline",
+                }
+            )
             long_term_score -= 1
 
     if dividend_yield is not None and dividend_yield > 0.02:
-        long_term_signals.append({"type": "positive", "message": f"Dividend yield of {dividend_yield*100:.2f}% provides income"})
+        long_term_signals.append(
+            {
+                "type": "positive",
+                "message": f"Dividend yield of {dividend_yield * 100:.2f}% provides income",
+            }
+        )
         long_term_score += 1
 
     price_change_1m = trend_metrics["priceChange1m"]
@@ -479,37 +598,87 @@ def build_recommendation_payload(symbol: str, info: dict, balance_sheet: pd.Data
 
     if price_change_1m is not None:
         if price_change_1m > 5:
-            short_term_signals.append({"type": "positive", "message": f"Strong 1-month momentum: +{price_change_1m:.1f}%"})
+            short_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Strong 1-month momentum: +{price_change_1m:.1f}%",
+                }
+            )
             short_term_score += 2
         elif price_change_1m < -5:
-            short_term_signals.append({"type": "negative", "message": f"Weak 1-month momentum: {price_change_1m:.1f}%"})
+            short_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"Weak 1-month momentum: {price_change_1m:.1f}%",
+                }
+            )
             short_term_score -= 1
         else:
-            short_term_signals.append({"type": "neutral", "message": f"Flat 1-month price movement: {price_change_1m:.1f}%"})
+            short_term_signals.append(
+                {
+                    "type": "neutral",
+                    "message": f"Flat 1-month price movement: {price_change_1m:.1f}%",
+                }
+            )
 
     if volume_trend is not None:
         if volume_trend > 20:
-            short_term_signals.append({"type": "positive", "message": f"Volume spike: +{volume_trend:.1f}% above average (increased interest)"})
+            short_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Volume spike: +{volume_trend:.1f}% above average (increased interest)",
+                }
+            )
             short_term_score += 1
         elif volume_trend < -20:
-            short_term_signals.append({"type": "negative", "message": f"Declining volume: {volume_trend:.1f}% (reduced interest)"})
+            short_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"Declining volume: {volume_trend:.1f}% (reduced interest)",
+                }
+            )
             short_term_score -= 1
 
     if sma_20 is not None and sma_50 is not None:
         if moving_average_signal == "Bullish":
-            short_term_signals.append({"type": "positive", "message": f"Bullish moving-average setup: price is above SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})"})
+            short_term_signals.append(
+                {
+                    "type": "positive",
+                    "message": f"Bullish moving-average setup: price is above SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})",
+                }
+            )
             short_term_score += 2
         elif moving_average_signal == "Bearish":
-            short_term_signals.append({"type": "negative", "message": f"Bearish moving-average setup: price is below SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})"})
+            short_term_signals.append(
+                {
+                    "type": "negative",
+                    "message": f"Bearish moving-average setup: price is below SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})",
+                }
+            )
             short_term_score -= 2
         else:
-            short_term_signals.append({"type": "neutral", "message": f"Mixed moving-average setup around SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})"})
+            short_term_signals.append(
+                {
+                    "type": "neutral",
+                    "message": f"Mixed moving-average setup around SMA20 ({sma_20:.2f}) and SMA50 ({sma_50:.2f})",
+                }
+            )
 
     if beta is not None:
         if beta > 1.5:
-            short_term_signals.append({"type": "warning", "message": f"High beta of {beta:.2f} indicates high volatility"})
+            short_term_signals.append(
+                {
+                    "type": "warning",
+                    "message": f"High beta of {beta:.2f} indicates high volatility",
+                }
+            )
         elif beta < 0.8:
-            short_term_signals.append({"type": "neutral", "message": f"Low beta of {beta:.2f} indicates lower volatility than market"})
+            short_term_signals.append(
+                {
+                    "type": "neutral",
+                    "message": f"Low beta of {beta:.2f} indicates lower volatility than market",
+                }
+            )
 
     def get_recommendation_text(score):
         if score >= 4:
@@ -544,7 +713,7 @@ def build_recommendation_payload(symbol: str, info: dict, balance_sheet: pd.Data
             "dividendYield": dividend_yield,
             "beta": beta,
             **trend_metrics,
-        }
+        },
     }
 
 
@@ -577,7 +746,11 @@ def build_ai_analysis(payload: dict, news_analysis: dict, stock_info: dict) -> d
 
     pe = metrics.get("pe")
     forward_pe = metrics.get("forwardPE")
-    if isinstance(pe, (int, float)) and isinstance(forward_pe, (int, float)) and min(pe, forward_pe) > 0:
+    if (
+        isinstance(pe, (int, float))
+        and isinstance(forward_pe, (int, float))
+        and min(pe, forward_pe) > 0
+    ):
         if forward_pe < pe:
             score += 6
             bullish.append("Forward P/E is below trailing P/E")
@@ -624,15 +797,21 @@ def build_ai_analysis(payload: dict, news_analysis: dict, stock_info: dict) -> d
     overall_sentiment = news_analysis.get("overallSentiment", "Neutral")
     if overall_sentiment == "Positive":
         score += 10
-        bullish.append(f"Recent news flow is positive across {len(news_analysis.get('articles', []))} articles")
+        bullish.append(
+            f"Recent news flow is positive across {len(news_analysis.get('articles', []))} articles"
+        )
     elif overall_sentiment == "Negative":
         score -= 10
-        bearish.append(f"Recent news flow is negative across {len(news_analysis.get('articles', []))} articles")
+        bearish.append(
+            f"Recent news flow is negative across {len(news_analysis.get('articles', []))} articles"
+        )
 
     dividend_yield = metrics.get("dividendYield")
     if isinstance(dividend_yield, (int, float)) and dividend_yield >= 0.02:
         score += 4
-        bullish.append(f"Dividend yield of {dividend_yield * 100:.2f}% supports shareholder returns")
+        bullish.append(
+            f"Dividend yield of {dividend_yield * 100:.2f}% supports shareholder returns"
+        )
 
     beta = metrics.get("beta")
     if isinstance(beta, (int, float)) and beta >= 1.7:
@@ -648,10 +827,22 @@ def build_ai_analysis(payload: dict, news_analysis: dict, stock_info: dict) -> d
         f"{payload.get('name', stock_info.get('name', payload.get('symbol')))} currently scores {score}/100 in the local Python AI engine, which results in a {view} view with {confidence}% confidence.",
         "",
         "Drivers",
-        *(f"- {item}" for item in (bullish[:3] or ["No strong bullish drivers were detected from the available data."])),
+        *(
+            f"- {item}"
+            for item in (
+                bullish[:3]
+                or ["No strong bullish drivers were detected from the available data."]
+            )
+        ),
         "",
         "Risks",
-        *(f"- {item}" for item in (bearish[:3] or ["No major risk signal stood out in the current dataset."])),
+        *(
+            f"- {item}"
+            for item in (
+                bearish[:3]
+                or ["No major risk signal stood out in the current dataset."]
+            )
+        ),
         "",
         f"AI View: {view}",
     ]
@@ -696,7 +887,9 @@ def build_ipo_advisor_payload(request: IpoAdvisorRequest) -> dict:
 
     expected_listing_gain_pct = None
     if implied_listing_price is not None and issue_price > 0:
-        expected_listing_gain_pct = round(((implied_listing_price - issue_price) / issue_price) * 100, 2)
+        expected_listing_gain_pct = round(
+            ((implied_listing_price - issue_price) / issue_price) * 100, 2
+        )
 
     issue_size_to_market_cap_pct = None
     if (
@@ -733,127 +926,289 @@ def build_ipo_advisor_payload(request: IpoAdvisorRequest) -> dict:
 
     if expected_listing_gain_pct is not None:
         if expected_listing_gain_pct >= 20:
-            add_signal("positive", 18, f"Implied listing gain of {expected_listing_gain_pct:.1f}% is strong for a listing-gain strategy")
+            add_signal(
+                "positive",
+                18,
+                f"Implied listing gain of {expected_listing_gain_pct:.1f}% is strong for a listing-gain strategy",
+            )
         elif expected_listing_gain_pct >= 10:
-            add_signal("positive", 10, f"Implied listing gain of {expected_listing_gain_pct:.1f}% is healthy")
+            add_signal(
+                "positive",
+                10,
+                f"Implied listing gain of {expected_listing_gain_pct:.1f}% is healthy",
+            )
         elif expected_listing_gain_pct > 0:
-            add_signal("neutral", 4, f"Implied listing gain of {expected_listing_gain_pct:.1f}% is positive but not exceptional")
+            add_signal(
+                "neutral",
+                4,
+                f"Implied listing gain of {expected_listing_gain_pct:.1f}% is positive but not exceptional",
+            )
         else:
-            add_signal("negative", -18, f"Implied listing gain of {expected_listing_gain_pct:.1f}% is weak or negative")
+            add_signal(
+                "negative",
+                -18,
+                f"Implied listing gain of {expected_listing_gain_pct:.1f}% is weak or negative",
+            )
     else:
-        add_signal("warning", 0, "No GMP or expected listing price provided, so listing-gain visibility is limited")
+        add_signal(
+            "warning",
+            0,
+            "No GMP or expected listing price provided, so listing-gain visibility is limited",
+        )
 
     if valuation_gap_pct is not None:
         if valuation_gap_pct <= -10:
-            add_signal("positive", 12, f"IPO valuation is at a {abs(valuation_gap_pct):.1f}% discount to the peer benchmark P/E")
+            add_signal(
+                "positive",
+                12,
+                f"IPO valuation is at a {abs(valuation_gap_pct):.1f}% discount to the peer benchmark P/E",
+            )
         elif valuation_gap_pct <= 10:
-            add_signal("positive", 6, f"IPO valuation is broadly in line with peers at {valuation_gap_pct:.1f}% versus benchmark P/E")
+            add_signal(
+                "positive",
+                6,
+                f"IPO valuation is broadly in line with peers at {valuation_gap_pct:.1f}% versus benchmark P/E",
+            )
         elif valuation_gap_pct <= 25:
-            add_signal("warning", -4, f"IPO comes at a {valuation_gap_pct:.1f}% premium to peer benchmark P/E")
+            add_signal(
+                "warning",
+                -4,
+                f"IPO comes at a {valuation_gap_pct:.1f}% premium to peer benchmark P/E",
+            )
         else:
-            add_signal("negative", -12, f"IPO valuation is stretched at a {valuation_gap_pct:.1f}% premium to peer benchmark P/E")
+            add_signal(
+                "negative",
+                -12,
+                f"IPO valuation is stretched at a {valuation_gap_pct:.1f}% premium to peer benchmark P/E",
+            )
     elif ipo_pe is not None:
-        add_signal("warning", 0, "IPO P/E is available, but peer or industry P/E benchmark is missing")
+        add_signal(
+            "warning",
+            0,
+            "IPO P/E is available, but peer or industry P/E benchmark is missing",
+        )
     else:
-        add_signal("warning", 0, "EPS is missing, so P/E-based valuation analysis is unavailable")
+        add_signal(
+            "warning",
+            0,
+            "EPS is missing, so P/E-based valuation analysis is unavailable",
+        )
 
     if request.roe is not None:
         if request.roe >= 18:
-            add_signal("positive", 8, f"ROE of {request.roe:.1f}% supports strong capital efficiency")
+            add_signal(
+                "positive",
+                8,
+                f"ROE of {request.roe:.1f}% supports strong capital efficiency",
+            )
         elif request.roe >= 12:
             add_signal("positive", 4, f"ROE of {request.roe:.1f}% is respectable")
         elif request.roe < 8:
-            add_signal("negative", -7, f"ROE of {request.roe:.1f}% is weak for an IPO asking public capital")
+            add_signal(
+                "negative",
+                -7,
+                f"ROE of {request.roe:.1f}% is weak for an IPO asking public capital",
+            )
         else:
             add_signal("neutral", 0, f"ROE of {request.roe:.1f}% is average")
 
     if request.roce is not None:
         if request.roce >= 18:
-            add_signal("positive", 8, f"ROCE of {request.roce:.1f}% indicates efficient use of total capital")
+            add_signal(
+                "positive",
+                8,
+                f"ROCE of {request.roce:.1f}% indicates efficient use of total capital",
+            )
         elif request.roce >= 12:
             add_signal("positive", 4, f"ROCE of {request.roce:.1f}% is satisfactory")
         elif request.roce < 10:
-            add_signal("negative", -6, f"ROCE of {request.roce:.1f}% is below comfort for quick listing-gain conviction")
+            add_signal(
+                "negative",
+                -6,
+                f"ROCE of {request.roce:.1f}% is below comfort for quick listing-gain conviction",
+            )
         else:
             add_signal("neutral", 0, f"ROCE of {request.roce:.1f}% is moderate")
 
     if weighted_subscription is not None:
         if weighted_subscription >= 25:
-            add_signal("positive", 16, f"Weighted subscription of {weighted_subscription:.1f}x suggests very strong listing demand")
+            add_signal(
+                "positive",
+                16,
+                f"Weighted subscription of {weighted_subscription:.1f}x suggests very strong listing demand",
+            )
         elif weighted_subscription >= 10:
-            add_signal("positive", 10, f"Weighted subscription of {weighted_subscription:.1f}x suggests healthy demand")
+            add_signal(
+                "positive",
+                10,
+                f"Weighted subscription of {weighted_subscription:.1f}x suggests healthy demand",
+            )
         elif weighted_subscription >= 3:
-            add_signal("neutral", 2, f"Weighted subscription of {weighted_subscription:.1f}x is decent but not euphoric")
+            add_signal(
+                "neutral",
+                2,
+                f"Weighted subscription of {weighted_subscription:.1f}x is decent but not euphoric",
+            )
         else:
-            add_signal("negative", -10, f"Weighted subscription of only {weighted_subscription:.1f}x suggests weak demand support")
+            add_signal(
+                "negative",
+                -10,
+                f"Weighted subscription of only {weighted_subscription:.1f}x suggests weak demand support",
+            )
 
     if request.qibSubscription is not None:
         if request.qibSubscription >= 15:
-            add_signal("positive", 8, f"QIB demand at {request.qibSubscription:.1f}x adds institutional support")
+            add_signal(
+                "positive",
+                8,
+                f"QIB demand at {request.qibSubscription:.1f}x adds institutional support",
+            )
         elif request.qibSubscription < 3:
-            add_signal("negative", -8, f"QIB demand at {request.qibSubscription:.1f}x is too soft for a high-conviction listing trade")
+            add_signal(
+                "negative",
+                -8,
+                f"QIB demand at {request.qibSubscription:.1f}x is too soft for a high-conviction listing trade",
+            )
 
     if request.hniSubscription is not None:
         if request.hniSubscription >= 10:
-            add_signal("positive", 5, f"HNI demand at {request.hniSubscription:.1f}x supports listing momentum")
+            add_signal(
+                "positive",
+                5,
+                f"HNI demand at {request.hniSubscription:.1f}x supports listing momentum",
+            )
         elif request.hniSubscription < 2:
-            add_signal("negative", -4, f"HNI demand at {request.hniSubscription:.1f}x is subdued")
+            add_signal(
+                "negative",
+                -4,
+                f"HNI demand at {request.hniSubscription:.1f}x is subdued",
+            )
 
     if request.retailSubscription is not None:
         if request.retailSubscription >= 5:
-            add_signal("positive", 4, f"Retail demand at {request.retailSubscription:.1f}x shows broad participation")
+            add_signal(
+                "positive",
+                4,
+                f"Retail demand at {request.retailSubscription:.1f}x shows broad participation",
+            )
         elif request.retailSubscription < 1.5:
-            add_signal("negative", -3, f"Retail demand at {request.retailSubscription:.1f}x is underwhelming")
+            add_signal(
+                "negative",
+                -3,
+                f"Retail demand at {request.retailSubscription:.1f}x is underwhelming",
+            )
 
     if issue_size_to_market_cap_pct is not None:
         if issue_size_to_market_cap_pct <= 15:
-            add_signal("positive", 4, f"Issue size is contained at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap")
+            add_signal(
+                "positive",
+                4,
+                f"Issue size is contained at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap",
+            )
         elif issue_size_to_market_cap_pct <= 30:
-            add_signal("warning", -3, f"Issue size is meaningful at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap")
+            add_signal(
+                "warning",
+                -3,
+                f"Issue size is meaningful at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap",
+            )
         else:
-            add_signal("negative", -8, f"Issue size is heavy at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap")
+            add_signal(
+                "negative",
+                -8,
+                f"Issue size is heavy at {issue_size_to_market_cap_pct:.1f}% of post-issue market cap",
+            )
 
     if request.issueSizeCr is not None:
         if request.issueSizeCr >= 5000:
-            add_signal("warning", -4, f"Large issue size of Rs {request.issueSizeCr:.0f} Cr may increase supply pressure on listing")
+            add_signal(
+                "warning",
+                -4,
+                f"Large issue size of Rs {request.issueSizeCr:.0f} Cr may increase supply pressure on listing",
+            )
         elif request.issueSizeCr <= 1000:
-            add_signal("positive", 2, f"Compact issue size of Rs {request.issueSizeCr:.0f} Cr can support scarcity value on debut")
+            add_signal(
+                "positive",
+                2,
+                f"Compact issue size of Rs {request.issueSizeCr:.0f} Cr can support scarcity value on debut",
+            )
 
     if request.freshIssuePct is not None:
         if request.freshIssuePct >= 70:
-            add_signal("positive", 5, f"Fresh issue portion of {request.freshIssuePct:.1f}% suggests more capital is going into the business")
+            add_signal(
+                "positive",
+                5,
+                f"Fresh issue portion of {request.freshIssuePct:.1f}% suggests more capital is going into the business",
+            )
         elif request.freshIssuePct < 40:
-            add_signal("warning", -2, f"Fresh issue portion of only {request.freshIssuePct:.1f}% limits balance-sheet improvement")
+            add_signal(
+                "warning",
+                -2,
+                f"Fresh issue portion of only {request.freshIssuePct:.1f}% limits balance-sheet improvement",
+            )
 
     if request.ofsPct is not None:
         if request.ofsPct >= 60:
-            add_signal("warning", -5, f"OFS portion of {request.ofsPct:.1f}% indicates strong promoter/shareholder exit component")
+            add_signal(
+                "warning",
+                -5,
+                f"OFS portion of {request.ofsPct:.1f}% indicates strong promoter/shareholder exit component",
+            )
         elif request.ofsPct <= 20:
-            add_signal("positive", 2, f"Low OFS portion of {request.ofsPct:.1f}% reduces perceived exit overhang")
+            add_signal(
+                "positive",
+                2,
+                f"Low OFS portion of {request.ofsPct:.1f}% reduces perceived exit overhang",
+            )
 
     if request.profitGrowth is not None:
         if request.profitGrowth >= 20:
-            add_signal("positive", 6, f"Profit growth of {request.profitGrowth:.1f}% strengthens listing narrative")
+            add_signal(
+                "positive",
+                6,
+                f"Profit growth of {request.profitGrowth:.1f}% strengthens listing narrative",
+            )
         elif request.profitGrowth < 0:
-            add_signal("negative", -8, f"Negative profit growth of {request.profitGrowth:.1f}% hurts near-term enthusiasm")
+            add_signal(
+                "negative",
+                -8,
+                f"Negative profit growth of {request.profitGrowth:.1f}% hurts near-term enthusiasm",
+            )
 
     growth, label = request.revenueGrowth, "Revenue"
     if growth is None:
         growth, label = request.totalIncomeGrowth, "Total income"
     if growth is not None:
         if growth >= 15:
-            add_signal("positive", 4, f"{label} growth of {growth:.1f}% supports the growth outlook")
+            add_signal(
+                "positive",
+                4,
+                f"{label} growth of {growth:.1f}% supports the growth outlook",
+            )
         elif growth < 5:
-            add_signal("warning", -3, f"{label} growth of {growth:.1f}% is below the model's 5% threshold")
+            add_signal(
+                "warning",
+                -3,
+                f"{label} growth of {growth:.1f}% is below the model's 5% threshold",
+            )
 
     if request.debtToEquity is not None and request.debtToEquity >= 0:
         if request.debtToEquity <= 0.5:
-            add_signal("positive", 5, f"Debt-to-equity of {request.debtToEquity:.2f} is comfortable")
+            add_signal(
+                "positive",
+                5,
+                f"Debt-to-equity of {request.debtToEquity:.2f} is comfortable",
+            )
         elif request.debtToEquity >= 1.2:
-            add_signal("negative", -7, f"Debt-to-equity of {request.debtToEquity:.2f} is elevated")
+            add_signal(
+                "negative",
+                -7,
+                f"Debt-to-equity of {request.debtToEquity:.2f} is elevated",
+            )
 
     score = max(0, min(100, score))
-    confidence = max(50, min(94, 50 + len([s for s in signals if s["impact"] != 0]) * 3))
+    confidence = max(
+        50, min(94, 50 + len([s for s in signals if s["impact"] != 0]) * 3)
+    )
 
     if not any(signal["impact"] for signal in signals):
         verdict = "Insufficient data"
@@ -892,7 +1247,9 @@ def build_ipo_advisor_payload(request: IpoAdvisorRequest) -> dict:
         "watchouts": watchouts,
         "metrics": {
             "issuePrice": issue_price,
-            "expectedListingPrice": round(implied_listing_price, 2) if implied_listing_price is not None else None,
+            "expectedListingPrice": round(implied_listing_price, 2)
+            if implied_listing_price is not None
+            else None,
             "gmp": request.gmp,
             "expectedListingGainPct": expected_listing_gain_pct,
             "eps": request.eps,
@@ -937,7 +1294,9 @@ def strip_html(html: str) -> str:
     if not html.strip():
         return ""
     document = html_parser.fromstring(html)
-    nodes = document.xpath("//text()[not(ancestor::script or ancestor::style or ancestor::noscript)]")
+    nodes = document.xpath(
+        "//text()[not(ancestor::script or ancestor::style or ancestor::noscript)]"
+    )
     return "\n".join(text.strip() for text in nodes if text.strip())
 
 
@@ -973,7 +1332,7 @@ def find_value_after_label(text: str, label: str) -> str | None:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for index, line in enumerate(lines):
         if line.lower() == label.lower():
-            for candidate in lines[index + 1:index + 4]:
+            for candidate in lines[index + 1 : index + 4]:
                 if candidate and candidate.lower() != label.lower():
                     return candidate
     pattern = rf"{re.escape(label)}\s*([^\n]+)"
@@ -986,7 +1345,9 @@ def find_value_after_label(text: str, label: str) -> str | None:
 def find_subscription_value(text: str, labels: list[str]) -> float | None:
     # Match the subscription multiple, avoiding reservation percentages and dates.
     category = "|".join(re.escape(label) for label in labels)
-    match = re.search(rf"\b(?:{category})\b[^\d%]{{0,45}}(\d[\d,.]*)\s*[x×]", text, re.IGNORECASE)
+    match = re.search(
+        rf"\b(?:{category})\b[^\d%]{{0,45}}(\d[\d,.]*)\s*[x×]", text, re.IGNORECASE
+    )
     return extract_first_number(match[1]) if match else None
 
 
@@ -994,7 +1355,11 @@ def find_gmp_value(text: str) -> float | None:
     current = find_value_after_label(text, "Current GMP")
     if current:
         return extract_first_number(current)
-    match = re.search(r"(?:^GMP\s*|premium of )₹\s*(-?[\d,]+(?:\.\d+)?)", text, re.IGNORECASE | re.MULTILINE)
+    match = re.search(
+        r"(?:^GMP\s*|premium of )₹\s*(-?[\d,]+(?:\.\d+)?)",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
     return extract_first_number(match[1]) if match else None
 
 
@@ -1007,12 +1372,18 @@ def parse_financial_table(tables: list[pd.DataFrame]) -> dict[str, float | None]
             continue
         # Compare full fiscal years, excluding partial reporting periods.
         if "period ended" in columns:
-            years = table[columns["period ended"]].astype(str).str.extract(r"^FY\s*(\d{4})$", expand=False)
+            years = (
+                table[columns["period ended"]]
+                .astype(str)
+                .str.extract(r"^FY\s*(\d{4})$", expand=False)
+            )
             table = table.loc[years.dropna().sort_values().index]
         if len(table) >= 2:
             metric = "revenueGrowth" if "revenue" in columns else "totalIncomeGrowth"
             for key, column in ((metric, revenue), ("profitGrowth", columns["pat"])):
-                previous, latest = (extract_first_number(str(value)) for value in table[column].tail(2))
+                previous, latest = (
+                    extract_first_number(str(value)) for value in table[column].tail(2)
+                )
                 if previous is not None and previous > 0 and latest is not None:
                     growth[key] = round((latest / previous - 1) * 100, 2)
         break
@@ -1028,7 +1399,11 @@ def parse_peer_pe(tables: list[pd.DataFrame], issuer: str) -> float | None:
             peer_values = []
             for _, row in table.iterrows():
                 company_name = str(row[company_col]).strip().lower()
-                if company_name in {"", "nan"} or "ipo" in company_name or slugify_company_name(company_name) == issuer:
+                if (
+                    company_name in {"", "nan"}
+                    or "ipo" in company_name
+                    or slugify_company_name(company_name) == issuer
+                ):
                     continue
                 pe_value = extract_first_number(str(row[pe_col]))
                 if pe_value is not None and pe_value > 0:
@@ -1061,7 +1436,10 @@ def load_ipo_page(company_name: str) -> tuple[str, str]:
     search_html = fetch_text_url(f"https://html.duckduckgo.com/html/?q={query}")
     matches = re.findall(r'href="(https://ipostation\.in/ipo/[^"]+)"', search_html)
     for url in matches:
-        if re.fullmatch(rf"https://ipostation\.in/ipo/{re.escape(slug)}(?:-limited|-ltd)?-ipo(?:-\d{{4}})?/?", url):
+        if re.fullmatch(
+            rf"https://ipostation\.in/ipo/{re.escape(slug)}(?:-limited|-ltd)?-ipo(?:-\d{{4}})?/?",
+            url,
+        ):
             return url, fetch_text_url(url)
 
     raise ValueError(f"Could not find a matching IPO page online for {company_name}")
@@ -1090,7 +1468,9 @@ def fetch_ipo_data_by_company_name(company_name: str) -> dict:
     roe = extract_percent(roe_text or "") or extract_first_number(roe_text or "")
     roce = extract_percent(roce_text or "") or extract_first_number(roce_text or "")
     debt_to_equity = extract_first_number(debt_equity_text or "")
-    eps = extract_first_number(eps_post_text or "") or extract_first_number(eps_pre_text or "")
+    eps = extract_first_number(eps_post_text or "") or extract_first_number(
+        eps_pre_text or ""
+    )
     qib = find_subscription_value(text, ["qib"])
     hni = find_subscription_value(text, ["nii", "hni", "snii", "bnii"])
     retail = find_subscription_value(text, ["retail", "rii"])
@@ -1149,15 +1529,25 @@ def normalize_news(items: list[dict]) -> list[dict]:
             continue
         published = content.get("pubDate") or content.get("displayTime")
         if not published and content.get("providerPublishTime"):
-            published = datetime.fromtimestamp(content["providerPublishTime"], UTC).isoformat()
+            published = datetime.fromtimestamp(
+                content["providerPublishTime"], UTC
+            ).isoformat()
         images = (content.get("thumbnail") or {}).get("resolutions") or []
-        thumbnail = next((i["url"] for i in reversed(images) if i.get("url", "").startswith("https://")), None)
+        thumbnail = next(
+            (
+                i["url"]
+                for i in reversed(images)
+                if i.get("url", "").startswith("https://")
+            ),
+            None,
+        )
         articles[url] = {
             "title": title,
             "description": content.get("summary") or content.get("description") or "",
             "url": url,
             "publishedAt": published,
-            "provider": (content.get("provider") or {}).get("displayName") or content.get("publisher"),
+            "provider": (content.get("provider") or {}).get("displayName")
+            or content.get("publisher"),
             "thumbnail": thumbnail,
         }
     return list(articles.values())
@@ -1170,12 +1560,14 @@ def _news_feed(symbol: str) -> list[dict]:
     except PROVIDER_ERRORS:
         articles = []
     if not articles:
-        articles = normalize_news(yf.Search(symbol, max_results=1, news_count=10, timeout=8).news or [])
+        articles = normalize_news(
+            yf.Search(symbol, max_results=1, news_count=10, timeout=8).news or []
+        )
     return articles
 
 
 def extract_yahoo_news_articles(symbol: str, limit: int = 8) -> list[dict]:
-    return _news_feed(vendor_symbol(symbol))[:max(1, min(limit, 10))]
+    return _news_feed(vendor_symbol(symbol))[: max(1, min(limit, 10))]
 
 
 def calculate_max_drawdown(equity_curve: pd.Series) -> float:
@@ -1202,7 +1594,9 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
     if hist.empty or "Close" not in hist.columns:
         return {"error": "No historical data available for backtesting"}
 
-    prices = hist.loc[np.isfinite(hist["Close"]) & (hist["Close"] > 0), ["Close"]].copy()
+    prices = hist.loc[
+        np.isfinite(hist["Close"]) & (hist["Close"] > 0), ["Close"]
+    ].copy()
     if len(prices) < 80:
         return {"error": "Not enough historical data for backtesting"}
 
@@ -1213,10 +1607,10 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
     prices["sma50"] = prices["Close"].rolling(50).mean()
     prices["rsi14"] = compute_rsi(prices["Close"])
     prices["trendSignal"] = (
-        (prices["Close"] > prices["sma20"]) &
-        (prices["sma20"] > prices["sma50"]) &
-        (prices["rsi14"] >= 50) &
-        (prices["rsi14"] <= 70)
+        (prices["Close"] > prices["sma20"])
+        & (prices["sma20"] > prices["sma50"])
+        & (prices["rsi14"] >= 50)
+        & (prices["rsi14"] <= 70)
     )
     prices["dailyReturn"] = prices["Close"].pct_change().fillna(0.0)
 
@@ -1231,9 +1625,8 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
         close_price = float(row["Close"])
         bullish_setup = bool(row["trendSignal"]) and pd.notna(row["sma50"])
         bearish_exit = (
-            (pd.notna(row["sma20"]) and close_price < float(row["sma20"])) or
-            row["rsi14"] < 45
-        )
+            pd.notna(row["sma20"]) and close_price < float(row["sma20"])
+        ) or row["rsi14"] < 45
 
         if not in_position and bullish_setup:
             in_position = True
@@ -1259,15 +1652,21 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
                     exit_reason = "1:3 risk-reward take profit"
 
                 trade_return = ((close_price - entry_price) / entry_price) * 100
-                trades.append({
-                    **{key: value for key, value in entry.items() if key != "entryTimestamp"},
-                    "exitDate": str(idx.date()),
-                    "exitPrice": round(close_price, 6),
-                    "returnPercent": round(trade_return, 2),
-                    "exitRsi": round(float(row["rsi14"]), 2),
-                    "exitReason": exit_reason,
-                    "holdingDays": int((idx - entry["entryTimestamp"]).days),
-                })
+                trades.append(
+                    {
+                        **{
+                            key: value
+                            for key, value in entry.items()
+                            if key != "entryTimestamp"
+                        },
+                        "exitDate": str(idx.date()),
+                        "exitPrice": round(close_price, 6),
+                        "returnPercent": round(trade_return, 2),
+                        "exitRsi": round(float(row["rsi14"]), 2),
+                        "exitReason": exit_reason,
+                        "holdingDays": int((idx - entry["entryTimestamp"]).days),
+                    }
+                )
                 in_position = False
                 entry = None
                 entry_price = 0.0
@@ -1276,7 +1675,9 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
         positions.append(1 if in_position else 0)
 
     prices["position"] = pd.Series(positions, index=prices.index, dtype=float)
-    prices["strategyReturn"] = prices["position"].shift(1).fillna(0.0) * prices["dailyReturn"]
+    prices["strategyReturn"] = (
+        prices["position"].shift(1).fillna(0.0) * prices["dailyReturn"]
+    )
     prices["equityCurve"] = (1 + prices["strategyReturn"]).cumprod()
     prices["buyHoldCurve"] = (1 + prices["dailyReturn"]).cumprod()
     prices["positionChange"] = prices["position"].diff().fillna(prices["position"])
@@ -1284,26 +1685,49 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
     if in_position and entry is not None:
         final_close = float(prices["Close"].iloc[-1])
         trade_return = ((final_close - entry_price) / entry_price) * 100
-        trades.append({
-            **{key: value for key, value in entry.items() if key != "entryTimestamp"},
-            "exitDate": "Open",
-            "exitPrice": round(final_close, 6),
-            "returnPercent": round(trade_return, 2),
-            "exitRsi": round(float(prices["rsi14"].iloc[-1]), 2),
-            "exitReason": "Position still open",
-            "holdingDays": int((prices.index[-1] - entry["entryTimestamp"]).days),
-        })
+        trades.append(
+            {
+                **{
+                    key: value
+                    for key, value in entry.items()
+                    if key != "entryTimestamp"
+                },
+                "exitDate": "Open",
+                "exitPrice": round(final_close, 6),
+                "returnPercent": round(trade_return, 2),
+                "exitRsi": round(float(prices["rsi14"].iloc[-1]), 2),
+                "exitReason": "Position still open",
+                "holdingDays": int((prices.index[-1] - entry["entryTimestamp"]).days),
+            }
+        )
 
     completed_trades = [trade for trade in trades if trade["exitDate"] != "Open"]
     wins = [trade for trade in completed_trades if trade["returnPercent"] > 0]
     exposure_days = int(prices["position"].sum())
-    avg_trade = float(np.mean([trade["returnPercent"] for trade in completed_trades])) if completed_trades else 0.0
-    best_trade = float(max((trade["returnPercent"] for trade in completed_trades), default=0.0))
-    worst_trade = float(min((trade["returnPercent"] for trade in completed_trades), default=0.0))
-    current_signal = "Bullish" if bool(prices["trendSignal"].iloc[-1]) else "Bearish" if (
-        pd.notna(prices["sma20"].iloc[-1]) and pd.notna(prices["sma50"].iloc[-1]) and
-        float(prices["Close"].iloc[-1]) < float(prices["sma20"].iloc[-1]) < float(prices["sma50"].iloc[-1])
-    ) else "Neutral"
+    avg_trade = (
+        float(np.mean([trade["returnPercent"] for trade in completed_trades]))
+        if completed_trades
+        else 0.0
+    )
+    best_trade = float(
+        max((trade["returnPercent"] for trade in completed_trades), default=0.0)
+    )
+    worst_trade = float(
+        min((trade["returnPercent"] for trade in completed_trades), default=0.0)
+    )
+    current_signal = (
+        "Bullish"
+        if bool(prices["trendSignal"].iloc[-1])
+        else "Bearish"
+        if (
+            pd.notna(prices["sma20"].iloc[-1])
+            and pd.notna(prices["sma50"].iloc[-1])
+            and float(prices["Close"].iloc[-1])
+            < float(prices["sma20"].iloc[-1])
+            < float(prices["sma50"].iloc[-1])
+        )
+        else "Neutral"
+    )
 
     return {
         "strategy": "SMA20/SMA50 + RSI momentum filter with stop-loss/take-profit",
@@ -1322,9 +1746,15 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
         },
         "metrics": {
             "totalReturnPercent": round((prices["equityCurve"].iloc[-1] - 1) * 100, 2),
-            "buyHoldReturnPercent": round((prices["buyHoldCurve"].iloc[-1] - 1) * 100, 2),
-            "maxDrawdownPercent": round(calculate_max_drawdown(prices["equityCurve"]) * 100, 2),
-            "winRatePercent": round((len(wins) / len(completed_trades)) * 100, 2) if completed_trades else 0.0,
+            "buyHoldReturnPercent": round(
+                (prices["buyHoldCurve"].iloc[-1] - 1) * 100, 2
+            ),
+            "maxDrawdownPercent": round(
+                calculate_max_drawdown(prices["equityCurve"]) * 100, 2
+            ),
+            "winRatePercent": round((len(wins) / len(completed_trades)) * 100, 2)
+            if completed_trades
+            else 0.0,
             "tradeCount": len(trades),
             "exposurePercent": round((exposure_days / len(prices)) * 100, 2),
             "avgTradeReturnPercent": round(avg_trade, 2),
@@ -1333,9 +1763,15 @@ def run_moving_average_backtest(hist: pd.DataFrame) -> dict:
         },
         "latest": {
             "close": round(float(prices["Close"].iloc[-1]), 6),
-            "sma20": round(float(prices["sma20"].iloc[-1]), 6) if pd.notna(prices["sma20"].iloc[-1]) else None,
-            "sma50": round(float(prices["sma50"].iloc[-1]), 6) if pd.notna(prices["sma50"].iloc[-1]) else None,
-            "rsi14": round(float(prices["rsi14"].iloc[-1]), 2) if pd.notna(prices["rsi14"].iloc[-1]) else None,
+            "sma20": round(float(prices["sma20"].iloc[-1]), 6)
+            if pd.notna(prices["sma20"].iloc[-1])
+            else None,
+            "sma50": round(float(prices["sma50"].iloc[-1]), 6)
+            if pd.notna(prices["sma50"].iloc[-1])
+            else None,
+            "rsi14": round(float(prices["rsi14"].iloc[-1]), 2)
+            if pd.notna(prices["rsi14"].iloc[-1])
+            else None,
         },
         "trades": trades[-8:],
     }
@@ -1347,9 +1783,13 @@ async def health() -> dict[str, str]:
 
 
 def parse_symbols(symbols: str, limit: int) -> list[str]:
-    values = list(dict.fromkeys(s.strip().upper() for s in symbols.split(",") if s.strip()))
+    values = list(
+        dict.fromkeys(s.strip().upper() for s in symbols.split(",") if s.strip())
+    )
     if not values or any(not re.fullmatch(r"[\w^][\w.^&=-]{0,31}", s) for s in values):
-        raise fastapi.HTTPException(status_code=422, detail="Enter valid ticker symbols.")
+        raise fastapi.HTTPException(
+            status_code=422, detail="Enter valid ticker symbols."
+        )
     return values[:limit]
 
 
@@ -1358,14 +1798,23 @@ def quote_info(symbol: str) -> dict:
     if symbol in MARKETS:
         quote, _ = intraday(symbol)
         return {
-            "longName": quote["name"], "currency": quote["currency"],
-            "regularMarketPrice": quote["price"], "previousClose": quote["previousClose"],
-            "regularMarketChangePercent": quote["change"], "open": quote["open"],
-            "dayHigh": quote["high"], "dayLow": quote["low"], "volume": quote["volume"],
+            "longName": quote["name"],
+            "currency": quote["currency"],
+            "regularMarketPrice": quote["price"],
+            "previousClose": quote["previousClose"],
+            "regularMarketChangePercent": quote["change"],
+            "open": quote["open"],
+            "dayHigh": quote["high"],
+            "dayLow": quote["low"],
+            "volume": quote["volume"],
             "sector": "Commodity" if symbol in {"XAUUSD", "USOIL"} else "Forex",
         }
     info = yf.Ticker(symbol).info
-    if not info or not (info.get("regularMarketPrice") or info.get("currentPrice") or info.get("longName")):
+    if not info or not (
+        info.get("regularMarketPrice")
+        or info.get("currentPrice")
+        or info.get("longName")
+    ):
         raise ValueError("Quote unavailable")
     return info
 
@@ -1391,14 +1840,16 @@ def commodity_history(symbol: str, period: str) -> pd.DataFrame:
     months = {"1mo": 1, "3mo": 3, "6mo": 6, "1y": 12}
     if period not in months:
         raise ValueError("Unsupported commodity period")
-    return bars.loc[bars.index[-1] - pd.DateOffset(months=months[period]):]
+    return bars.loc[bars.index[-1] - pd.DateOffset(months=months[period]) :]
 
 
 def commodity_intraday(symbol: str) -> tuple[pd.DataFrame, dict]:
     bars = commodities.minutes(symbol)
     day = bars.index[-1].normalize()
     meta = {
-        "currency": "USD", "exchangeTimezoneName": "UTC", "fullExchangeName": "Biquote",
+        "currency": "USD",
+        "exchangeTimezoneName": "UTC",
+        "fullExchangeName": "Biquote",
         "previousClose": bars.attrs.get("previousClose"),
         "regularMarketDayHigh": float(bars["High"].max()),
         "regularMarketDayLow": float(bars["Low"].min()),
@@ -1423,7 +1874,9 @@ def intraday(symbol: str) -> tuple[dict, pd.DataFrame]:
         hist, meta = commodity_intraday(symbol)
     else:
         ticker = yf.Ticker(vendor_symbol(symbol))
-        hist = ticker.history(period="1d", interval="1m", auto_adjust=False, timeout=8).dropna(subset=["Close"])
+        hist = ticker.history(
+            period="1d", interval="1m", auto_adjust=False, timeout=8
+        ).dropna(subset=["Close"])
         meta = ticker.history_metadata
     if hist.empty:
         raise ValueError("No intraday prices")
@@ -1439,7 +1892,9 @@ def intraday(symbol: str) -> tuple[dict, pd.DataFrame]:
     session = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     return {
         "symbol": symbol,
-        "name": MARKETS[symbol][0] if symbol in MARKETS else meta.get("longName") or meta.get("shortName") or symbol,
+        "name": MARKETS[symbol][0]
+        if symbol in MARKETS
+        else meta.get("longName") or meta.get("shortName") or symbol,
         "instrumentNote": instrument_note(symbol),
         "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or "",
         "timeZone": meta.get("exchangeTimezoneName"),
@@ -1473,7 +1928,9 @@ def market_quote(symbol: str) -> dict:
 def market(symbols: str):
     quotes = list(market_workers.map(market_quote, parse_symbols(symbols, 12)))
     if all("error" in quote for quote in quotes):
-        raise fastapi.HTTPException(status_code=503, detail="Quotes are temporarily unavailable.")
+        raise fastapi.HTTPException(
+            status_code=503, detail="Quotes are temporarily unavailable."
+        )
     return {"quotes": quotes}
 
 
@@ -1481,15 +1938,23 @@ def market(symbols: str):
 def _search_stock_sync(query: str) -> dict:
     normalized = re.sub(r"[\s/-]", "", query.upper())
     if normalized in MARKETS or normalized in {"FOREX", "FX"}:
-        return {"results": [
-            {
-                "symbol": symbol, "name": name, "exchange": "Biquote" if symbol in COMMODITIES else vendor,
-                "sector": None, "industry": None, "marketCap": None,
-                "price": None, "change": None, "instrumentNote": instrument_note(symbol),
-            }
-            for symbol, (name, vendor, _) in MARKETS.items()
-            if symbol == normalized or normalized in {"FX", "FOREX"}
-        ]}
+        return {
+            "results": [
+                {
+                    "symbol": symbol,
+                    "name": name,
+                    "exchange": "Biquote" if symbol in COMMODITIES else vendor,
+                    "sector": None,
+                    "industry": None,
+                    "marketCap": None,
+                    "price": None,
+                    "change": None,
+                    "instrumentNote": instrument_note(symbol),
+                }
+                for symbol, (name, vendor, _) in MARKETS.items()
+                if symbol == normalized or normalized in {"FX", "FOREX"}
+            ]
+        }
     try:
         matches = yf.Search(query, max_results=8, news_count=0, timeout=8).quotes
     except PROVIDER_ERRORS:
@@ -1500,7 +1965,12 @@ def _search_stock_sync(query: str) -> dict:
     results = {}
     for match in matches or []:
         symbol = match.get("symbol")
-        if not symbol or match.get("quoteType") not in {"EQUITY", "ETF", "INDEX", "MUTUALFUND"}:
+        if not symbol or match.get("quoteType") not in {
+            "EQUITY",
+            "ETF",
+            "INDEX",
+            "MUTUALFUND",
+        }:
             continue
         results[symbol] = {
             "symbol": symbol,
@@ -1515,7 +1985,9 @@ def _search_stock_sync(query: str) -> dict:
 
     # Keep direct ticker lookup for symbols missing from Yahoo autocomplete.
     exact = query.upper()
-    if exact in results or (not results and re.fullmatch(r"[\w^][\w.^&=-]{0,31}", exact)):
+    if exact in results or (
+        not results and re.fullmatch(r"[\w^][\w.^&=-]{0,31}", exact)
+    ):
         try:
             info = quote_info(exact)
         except PROVIDER_ERRORS:
@@ -1544,11 +2016,15 @@ def _search_stock_sync(query: str) -> dict:
 def search_stock(query: str):
     query = query.strip()
     if not query or len(query) > 100:
-        raise fastapi.HTTPException(status_code=422, detail="Enter a ticker or company name.")
+        raise fastapi.HTTPException(
+            status_code=422, detail="Enter a ticker or company name."
+        )
     try:
         return _search_stock_sync(query)
     except PROVIDER_ERRORS as exc:
-        raise fastapi.HTTPException(status_code=503, detail="Search is temporarily unavailable.") from exc
+        raise fastapi.HTTPException(
+            status_code=503, detail="Search is temporarily unavailable."
+        ) from exc
 
 
 @app.get("/stock-info/{symbol}")
@@ -1558,7 +2034,7 @@ def get_stock_info(symbol: str):
         info = quote_info(symbol)
         hist = year_for(symbol)
         range_metrics = compute_52_week_range(hist)
-        
+
         return {
             "symbol": symbol,
             "name": safe_get(info, "longName", symbol),
@@ -1577,8 +2053,12 @@ def get_stock_info(symbol: str):
             "dayLow": safe_get(info, "dayLow"),
             "fiftyTwoWeekHigh": range_metrics["high_52w"] if range_metrics else None,
             "fiftyTwoWeekLow": range_metrics["low_52w"] if range_metrics else None,
-            "rangePositionPercent": range_metrics["range_position_percent"] if range_metrics else None,
-            "drawdownPercent": range_metrics["drawdown_percent"] if range_metrics else None,
+            "rangePositionPercent": range_metrics["range_position_percent"]
+            if range_metrics
+            else None,
+            "drawdownPercent": range_metrics["drawdown_percent"]
+            if range_metrics
+            else None,
             "volume": safe_get(info, "volume"),
             "avgVolume": safe_get(info, "averageVolume"),
             "pe": safe_get(info, "trailingPE"),
@@ -1618,7 +2098,9 @@ def compare_symbol(symbol: str) -> dict:
             "marketCap": safe_get(info, "marketCap"),
             "marketCapFormatted": format_number(safe_get(info, "marketCap")),
             "revenue": revenue,
-            "financialCurrencySymbol": get_currency_symbol(info.get("financialCurrency") or info.get("currency")),
+            "financialCurrencySymbol": get_currency_symbol(
+                info.get("financialCurrency") or info.get("currency")
+            ),
             "revenueFormatted": format_number(revenue),
             "netProfit": net_income,
             "netProfitFormatted": format_number(net_income),
@@ -1631,8 +2113,12 @@ def compare_symbol(symbol: str) -> dict:
             "beta": safe_get(info, "beta"),
             "fiftyTwoWeekHigh": range_metrics["high_52w"] if range_metrics else None,
             "fiftyTwoWeekLow": range_metrics["low_52w"] if range_metrics else None,
-            "rangePositionPercent": range_metrics["range_position_percent"] if range_metrics else None,
-            "drawdownPercent": range_metrics["drawdown_percent"] if range_metrics else None,
+            "rangePositionPercent": range_metrics["range_position_percent"]
+            if range_metrics
+            else None,
+            "drawdownPercent": range_metrics["drawdown_percent"]
+            if range_metrics
+            else None,
         }
     except PROVIDER_ERRORS:
         return {"symbol": symbol, "error": "No comparison data available."}
@@ -1640,24 +2126,36 @@ def compare_symbol(symbol: str) -> dict:
 
 @app.get("/compare")
 def compare_stocks(symbols: str):
-    return {"comparison": list(market_workers.map(compare_symbol, parse_symbols(symbols, 5)))}
+    return {
+        "comparison": list(
+            market_workers.map(compare_symbol, parse_symbols(symbols, 5))
+        )
+    }
 
 
 @app.get("/financials/{symbol}")
 def get_financials(symbol: str, statement: str = "income"):
     """Return raw statement values and consistently scaled display values."""
     if symbol in MARKETS:
-        return {"error": "Company financial statements are unavailable for this instrument."}
+        return {
+            "error": "Company financial statements are unavailable for this instrument."
+        }
     statements = {
         "income": ("income_stmt", "Income statement"),
         "balance": ("balance_sheet", "Balance sheet"),
         "cashflow": ("cashflow", "Cash flow statement"),
     }
     if statement not in statements:
-        raise fastapi.HTTPException(status_code=422, detail="Choose income, balance or cashflow.")
+        raise fastapi.HTTPException(
+            status_code=422, detail="Choose income, balance or cashflow."
+        )
     attr, title = statements[statement]
     try:
-        df = balance_for(symbol) if statement == "balance" else getattr(yf.Ticker(symbol), attr)
+        df = (
+            balance_for(symbol)
+            if statement == "balance"
+            else getattr(yf.Ticker(symbol), attr)
+        )
         if df is None or df.empty:
             return {"error": "No financial statements available for this symbol."}
         info = quote_info(symbol)
@@ -1668,9 +2166,13 @@ def get_financials(symbol: str, statement: str = "income"):
         for item, values in df.iterrows():
             row = {"item": str(item)}
             for period, value in zip(periods, values, strict=True):
-                number = float(value) if pd.notna(value) and np.isfinite(value) else None
+                number = (
+                    float(value) if pd.notna(value) and np.isfinite(value) else None
+                )
                 row[period] = number
-                row[f"{period}Formatted"] = format_number_with_scale(number, scale["divisor"])
+                row[f"{period}Formatted"] = format_number_with_scale(
+                    number, scale["divisor"]
+                )
             data.append(row)
         return {
             "symbol": symbol,
@@ -1715,14 +2217,23 @@ def get_holders(symbol: str):
             info = quote_info(symbol)
         except PROVIDER_ERRORS:
             info = {}
-        institutional = metrics.get("institutionsPercentHeld", safe_get(info, "heldPercentInstitutions"))
-        insider = metrics.get("insidersPercentHeld", safe_get(info, "heldPercentInsiders"))
+        institutional = metrics.get(
+            "institutionsPercentHeld", safe_get(info, "heldPercentInstitutions")
+        )
+        insider = metrics.get(
+            "insidersPercentHeld", safe_get(info, "heldPercentInsiders")
+        )
     return {
         "symbol": symbol,
         "institutionalHolding": institutional,
         "insiderHolding": insider,
-        "institutionalHolders": holder_records(holder_table(ticker, "institutional_holders")),
-        "majorHolders": [{"value": str(value), "description": str(key)} for key, value in metrics.items()],
+        "institutionalHolders": holder_records(
+            holder_table(ticker, "institutional_holders")
+        ),
+        "majorHolders": [
+            {"value": str(value), "description": str(key)}
+            for key, value in metrics.items()
+        ],
         "mutualFundHolders": holder_records(holder_table(ticker, "mutualfund_holders")),
     }
 
@@ -1778,11 +2289,17 @@ def get_price_history(symbol: str, period: str = "1y"):
             )
         if hist.empty or "Close" not in hist:
             return {"error": "No price history for this period."}
-        prices = hist[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"]).copy()
+        prices = (
+            hist[["Open", "High", "Low", "Close", "Volume"]]
+            .dropna(subset=["Close"])
+            .copy()
+        )
         if prices.empty:
             return {"error": "No closing prices for this period."}
         prices.columns = ["open", "high", "low", "close", "volume"]
-        prices["date"] = prices.index.strftime("%Y-%m-%dT%H:%M" if period in {"1d", "5d"} else "%Y-%m-%d")
+        prices["date"] = prices.index.strftime(
+            "%Y-%m-%dT%H:%M" if period in {"1d", "5d"} else "%Y-%m-%d"
+        )
         return {
             "symbol": symbol,
             "period": period,
@@ -1844,7 +2361,9 @@ def ipo_advisor(request: IpoAdvisorRequest):
             payload["source"] = source_meta
         return payload
     except PROVIDER_ERRORS:
-        return {"error": "Unable to verify this IPO. Check the company name or enter the figures manually."}
+        return {
+            "error": "Unable to verify this IPO. Check the company name or enter the figures manually."
+        }
 
 
 @app.get("/ai-analysis/{symbol}")
@@ -1855,9 +2374,13 @@ def get_ai_analysis(symbol: str):
         balance_sheet = balance_for(symbol)
         hist = year_for(symbol)
 
-        recommendation_payload = build_recommendation_payload(symbol, info, balance_sheet, hist)
+        recommendation_payload = build_recommendation_payload(
+            symbol, info, balance_sheet, hist
+        )
         try:
-            news_articles = analyze_news_articles(extract_yahoo_news_articles(symbol, 8))
+            news_articles = analyze_news_articles(
+                extract_yahoo_news_articles(symbol, 8)
+            )
         except PROVIDER_ERRORS:
             news_articles = []
         news_aggregate = aggregate_news_sentiment(news_articles)
@@ -1900,9 +2423,15 @@ def forecast_history(symbol: str) -> pd.DataFrame:
         raise ValueError("No historical prices")
     now = datetime.now(history.index.tz or UTC)
     if history.index[-1].date() >= now.date():
-        session = (ticker.history_metadata.get("currentTradingPeriod") or {}).get("regular") or {}
+        session = (ticker.history_metadata.get("currentTradingPeriod") or {}).get(
+            "regular"
+        ) or {}
         end = session.get("end")
-        if not end or now.timestamp() < end or datetime.fromtimestamp(end, now.tzinfo).date() != now.date():
+        if (
+            not end
+            or now.timestamp() < end
+            or datetime.fromtimestamp(end, now.tzinfo).date() != now.date()
+        ):
             history = history.iloc[:-1]
     return history
 
@@ -1911,17 +2440,323 @@ def forecast_history(symbol: str) -> pd.DataFrame:
 def forecast(symbol: str, horizon: int = 5, cost_bps: float = 10):
     """Forecast adjusted open-to-open returns and evaluate the rule on past sessions."""
     if horizon not in (5, 20) or not 0 <= cost_bps <= 200:
-        raise fastapi.HTTPException(status_code=422, detail="Choose 5 or 20 sessions and a cost from 0 to 200 bps.")
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail="Choose 5 or 20 sessions and a cost from 0 to 200 bps.",
+        )
     symbol = parse_symbols(symbol, 1)[0]
     try:
         history = forecast_history(symbol)
     except PROVIDER_ERRORS as exc:
-        raise fastapi.HTTPException(status_code=503, detail=f"Price history unavailable for {symbol}.") from exc
+        raise fastapi.HTTPException(
+            status_code=503, detail=f"Price history unavailable for {symbol}."
+        ) from exc
     try:
-        result = build_forecast(history, horizon, cost_bps, short_history=symbol in COMMODITIES)
+        result = build_forecast(
+            history, horizon, cost_bps, short_history=symbol in COMMODITIES
+        )
         return {"symbol": symbol, "instrumentNote": instrument_note(symbol), **result}
     except ValueError as exc:
         raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@cached(TTLCache(maxsize=96, ttl=15), condition=Condition())
+def activity_bars(symbol: str):
+    if symbol in COMMODITIES:
+        return commodities.minutes(symbol, full_history=True), {}, None
+    ticker = yf.Ticker(vendor_symbol(symbol))
+    observed_at = pd.Timestamp.now(tz="UTC")
+    frame = ticker.history(period="5d", interval="5m", auto_adjust=False, timeout=8)
+    if frame.empty:
+        raise ValueError("Intraday prices unavailable")
+    frame.attrs["observedAt"] = observed_at
+    info = ticker.history_metadata
+    regular = (info.get("currentTradingPeriod") or {}).get("regular") or {}
+    return frame, info, regular.get("end")
+
+
+@app.get("/pulse/{symbol}")
+def market_pulse(symbol: str):
+    symbol = parse_symbols(symbol, 1)[0]
+    try:
+        bars, meta, end = activity_bars(symbol)
+        try:
+            daily = year_for(symbol)
+        except PROVIDER_ERRORS:
+            daily = pd.DataFrame()
+        commodity = symbol in COMMODITIES
+        snapshot = volume.pulse(bars, daily, pd.Timestamp.now(tz="UTC"), end, commodity)
+        return {
+            "symbol": symbol,
+            "source": "Biquote" if commodity else "Yahoo Finance",
+            "currencySymbol": "$"
+            if commodity
+            else get_currency_symbol(meta.get("currency")),
+            **snapshot,
+        }
+    except PROVIDER_ERRORS as exc:
+        raise fastapi.HTTPException(
+            status_code=503, detail=f"Intraday activity unavailable for {symbol}."
+        ) from exc
+
+
+def volume_row(symbol: str):
+    if symbol in MARKETS or symbol.startswith("^"):
+        return None
+    try:
+        frame, meta, end = activity_bars(symbol)
+        if meta.get("instrumentType") not in {"EQUITY", "ETF"}:
+            return None
+        return {
+            "symbol": symbol,
+            "name": meta.get("longName") or meta.get("shortName") or symbol,
+            "currencySymbol": get_currency_symbol(meta.get("currency")),
+            **volume.growth(frame, pd.Timestamp.now(tz="UTC"), end),
+        }
+    except PROVIDER_ERRORS:
+        return None
+
+
+@app.get("/volume-growth")
+def volume_growth(symbols: str):
+    requested = parse_symbols(symbols, 12)
+    rows = list(market_workers.map(volume_row, requested))
+    return {
+        "rows": sorted((row for row in rows if row), key=lambda row: -row["growthPct"]),
+        "missing": [
+            symbol for symbol, row in zip(requested, rows, strict=True) if not row
+        ],
+    }
+
+
+def nse_underlying(symbol: str) -> str:
+    symbol = symbol.strip().upper()
+    if symbol in nse_intraday.INDICES:
+        return symbol
+    if not symbol.endswith(".NS"):
+        symbol += ".NS"
+    if symbol not in nse_universe.NSE_SECTORS:
+        raise fastapi.HTTPException(
+            status_code=422, detail="Choose NIFTY, BANKNIFTY or an NSE F&O stock."
+        )
+    return symbol
+
+
+@app.get("/selection/quotes")
+def selection_quotes(symbols: str = ""):
+    """Fast quotes for the strip. Never inject these prices into completed candle data."""
+    selected = (
+        list(dict.fromkeys(nse_underlying(s) for s in parse_symbols(symbols, 7)))
+        if symbols
+        else []
+    )
+    if len(selected) > 3 or any(s in nse_intraday.INDICES for s in selected):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail="Choose up to three NSE F&O stocks. Both indices are included.",
+        )
+    watch = [*nse_intraday.INDICES, *selected]
+    now = pd.Timestamp.now(tz=nse_intraday.IST)
+    configured = upstox_data.configured()
+    quotes = {}
+    notice = None
+    if configured and nse_intraday.regular_window(now):
+        try:
+            universe = (*nse_intraday.INDICES, *sorted(nse_universe.NSE_SECTORS))
+            snapshot = upstox_data.market_quotes(universe)
+            now = pd.Timestamp.now(tz=nse_intraday.IST)
+            opened = now.normalize() + pd.Timedelta(hours=9, minutes=15)
+            quotes = {
+                key: {**value, "source": "upstox", "kind": "quote"}
+                for key, value in snapshot.items()
+                if opened.timestamp() <= value["asOf"] <= now.timestamp()
+                and now.timestamp() - value["asOf"] <= nse_intraday.MAX_AGE
+                and nse_intraday.regular_window(now)
+            }
+            if len(quotes) < len(universe):
+                notice = "Some broker quotes are missing or delayed."
+        except (LookupError, *PROVIDER_ERRORS):
+            notice = "Upstox unavailable. Using public quotes."
+
+    def read_public(symbol):
+        try:
+            return symbol, nse_intraday.public_quote(symbol)
+        except PROVIDER_ERRORS:
+            return symbol, None
+
+    missing = [s for s in watch if s not in quotes]
+    for symbol, quote in market_workers.map(read_public, missing):
+        if quote:
+            quotes[symbol] = quote
+    if not quotes:
+        raise fastapi.HTTPException(
+            status_code=503, detail="No timestamped NSE quotes available."
+        )
+    now = pd.Timestamp.now(tz=nse_intraday.IST)
+    return {
+        "quotes": quotes,
+        "checkedAt": int(now.timestamp()),
+        "configured": configured,
+        "notice": notice,
+    }
+
+
+@app.get("/intraday/{symbol}")
+def intraday_desk(symbol: str):
+    symbol = nse_underlying(symbol)
+    now = pd.Timestamp.now(tz=nse_intraday.IST)
+    configured = upstox_data.configured()
+    notice = None
+    if configured and nse_intraday.polling_window(now):
+        try:
+            frame = upstox_data.minutes(symbol)
+            view = nse_intraday.snapshot(
+                frame, symbol, pd.Timestamp.now(tz=nse_intraday.IST)
+            )
+            return {**view, "source": "upstox", "configured": True}
+        except (LookupError, *PROVIDER_ERRORS):
+            notice = "Upstox candles unavailable. Showing Yahoo Finance data."
+    try:
+        frame = nse_intraday.public_minutes(symbol)
+        view = nse_intraday.snapshot(
+            frame, symbol, pd.Timestamp.now(tz=nse_intraday.IST)
+        )
+        return {**view, "source": "yahoo", "configured": configured, "notice": notice}
+    except PROVIDER_ERRORS as exc:
+        raise fastapi.HTTPException(
+            status_code=503,
+            detail="No completed NSE minutes available. Retry after the next close.",
+        ) from exc
+
+
+@app.get("/option-chain/{symbol}")
+def option_chain(symbol: str, expiry: str | None = None):
+    symbol = nse_underlying(symbol)
+    if expiry is not None:
+        try:
+            if date.fromisoformat(expiry).isoformat() != expiry:
+                raise ValueError
+        except ValueError as exc:
+            raise fastapi.HTTPException(
+                status_code=422, detail="Choose a listed expiry."
+            ) from exc
+    notice = None
+    if upstox_data.configured():
+        try:
+            return {**upstox_data.chain(symbol, expiry), "source": "upstox"}
+        except ValueError as exc:
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail="Expiry unavailable. Reset to the nearest expiry.",
+            ) from exc
+        except (LookupError, *PROVIDER_ERRORS):
+            notice = "Upstox unavailable. Showing the NSE closing report."
+    try:
+        return {**nse_options.chain(symbol, expiry), "source": "nse", "notice": notice}
+    except ValueError as exc:
+        if notice:
+            raise fastapi.HTTPException(
+                status_code=503,
+                detail="Broker unavailable. This expiry is missing from the NSE report. Retrying.",
+            ) from exc
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail="Expiry unavailable in this report. Reset to the nearest expiry.",
+        ) from exc
+    except LookupError as exc:
+        raise fastapi.HTTPException(
+            status_code=503, detail="NSE option report unavailable for this symbol."
+        ) from exc
+
+
+@app.get("/futures-oi")
+def futures_open_interest():
+    """Optional end-of-day data. Load separately so the intraday scan never waits for a report."""
+    return {"rows": futures_oi.latest()}
+
+
+@app.get("/order-blocks/universe")
+def order_block_universe():
+    return {
+        "asOf": nse_universe.AS_OF,
+        "nse": sorted(nse_universe.NSE_SECTORS),
+        "us": list(liquidity.US_SECTORS),
+        "macro": list(MARKETS),
+    }
+
+
+@app.get("/order-blocks")
+def order_block_board(symbols: str, flow: bool = False):
+    requested = parse_symbols(symbols, 13)
+    if len(requested) > 12:
+        raise fastapi.HTTPException(
+            status_code=422, detail="Scan up to twelve symbols per batch."
+        )
+    result = terminal.scan(requested, vendor_symbol)
+    rows = []
+    for cached_row in result["rows"]:
+        row = dict(cached_row)
+        extras = row.pop("flow", {})
+        if flow:
+            row.update(extras)
+        row["currencySymbol"] = get_currency_symbol(row["currency"])
+        rows.append(row)
+    return {**result, "rows": rows}
+
+
+@app.get("/order-blocks/{symbol}")
+def order_block_chart(symbol: str):
+    symbol = parse_symbols(symbol, 1)[0]
+    chart = terminal.chart(symbol, vendor_symbol(symbol))
+    if chart:
+        return {**chart, "currencySymbol": get_currency_symbol(chart["currency"])}
+    if symbol not in COMMODITIES and terminal.limited():
+        raise fastapi.HTTPException(
+            status_code=429,
+            detail="Quote provider limit reached. Retry in two minutes.",
+        )
+    # A recent listing can still have a usable chart before enough daily
+    # sessions are available for a comparison with other stocks.
+    try:
+        frame, meta, end = activity_bars(symbol)
+        ticks = symbol in COMMODITIES
+        chart = order_blocks.analyze(frame, pd.Timestamp.now(tz="UTC"), end, ticks)
+        return {
+            **chart,
+            "symbol": symbol,
+            "currencySymbol": "$"
+            if ticks
+            else get_currency_symbol(meta.get("currency")),
+        }
+    except PROVIDER_ERRORS as exc:
+        raise fastapi.HTTPException(
+            status_code=503, detail=f"No completed chart available for {symbol}."
+        ) from exc
+
+
+@app.get("/strategies/{symbol}")
+def strategy_comparison(symbol: str, cost_bps: float = 10, carry_bps: float = 0):
+    symbol = symbol.strip().upper()
+    if symbol not in COMMODITIES:
+        raise fastapi.HTTPException(status_code=422, detail="Choose XAUUSD or USOIL.")
+    try:
+        history = commodities.daily(symbol)
+    except PROVIDER_ERRORS as exc:
+        raise fastapi.HTTPException(
+            status_code=503, detail="Daily commodity prices are unavailable."
+        ) from exc
+    try:
+        comparison = build_comparison(history, cost_bps, carry_bps)
+    except ValueError as exc:
+        raise fastapi.HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "symbol": symbol,
+        "asOf": history.index[-1].date().isoformat(),
+        "source": "Biquote · Daily",
+        "costBps": cost_bps,
+        "carryBps": carry_bps,
+        **comparison,
+    }
 
 
 @app.get("/backtest/{symbol}")
@@ -1934,9 +2769,16 @@ def get_backtest(symbol: str, period: str = "2y"):
             ticker = yf.Ticker(vendor_symbol(symbol))
             hist = ticker.history(period=period, auto_adjust=False)
         result = run_moving_average_backtest(hist)
-        return {"symbol": symbol, "instrumentNote": instrument_note(symbol, period), **result}
+        return {
+            "symbol": symbol,
+            "instrumentNote": instrument_note(symbol, period),
+            **result,
+        }
     except PROVIDER_ERRORS:
-        return {"symbol": symbol, "error": "Market data is temporarily unavailable for this symbol."}
+        return {
+            "symbol": symbol,
+            "error": "Market data is temporarily unavailable for this symbol.",
+        }
 
 
 @app.get("/screener")
@@ -1949,50 +2791,78 @@ def stock_screener(
     """Screen stocks based on criteria"""
     # Sample popular stocks to screen
     sample_stocks = [
-        "AAPL", "MSFT", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "JPM", 
-        "V", "JNJ", "WMT", "PG", "UNH", "HD", "BAC", "XOM", "CVX",
-        "KO", "PEP", "ABBV", "MRK", "COST", "AVGO", "TMO", "CSCO"
+        "AAPL",
+        "MSFT",
+        "GOOGL",
+        "AMZN",
+        "META",
+        "NVDA",
+        "TSLA",
+        "JPM",
+        "V",
+        "JNJ",
+        "WMT",
+        "PG",
+        "UNH",
+        "HD",
+        "BAC",
+        "XOM",
+        "CVX",
+        "KO",
+        "PEP",
+        "ABBV",
+        "MRK",
+        "COST",
+        "AVGO",
+        "TMO",
+        "CSCO",
     ]
-    
+
     results = []
-    
+
     for symbol in sample_stocks:
         try:
             info = quote_info(symbol)
             balance_sheet = balance_for(symbol)
-            
+
             stock_sector = safe_get(info, "sector")
             market_cap = safe_get(info, "marketCap")
             pe = safe_get(info, "trailingPE")
-            
+
             roe = get_roe(info, balance_sheet)
-            
+
             # Apply filters
-            if sector and (not stock_sector or sector.lower() not in stock_sector.lower()):
+            if sector and (
+                not stock_sector or sector.lower() not in stock_sector.lower()
+            ):
                 continue
-            if min_market_cap is not None and (market_cap is None or market_cap < min_market_cap):
+            if min_market_cap is not None and (
+                market_cap is None or market_cap < min_market_cap
+            ):
                 continue
             if max_pe is not None and (pe is None or pe > max_pe):
                 continue
             if min_roe is not None and (roe is None or roe < min_roe):
                 continue
-            
-            results.append({
-                "symbol": symbol,
-                "name": safe_get(info, "longName", symbol),
-                "sector": stock_sector,
-                "price": safe_get(info, "regularMarketPrice"),
-                "change": safe_get(info, "regularMarketChangePercent"),
-                "marketCap": market_cap,
-                "marketCapFormatted": format_number(market_cap),
-                "pe": pe,
-                "roe": roe,
-            })
-            
+
+            results.append(
+                {
+                    "symbol": symbol,
+                    "name": safe_get(info, "longName", symbol),
+                    "sector": stock_sector,
+                    "price": safe_get(info, "regularMarketPrice"),
+                    "change": safe_get(info, "regularMarketChangePercent"),
+                    "marketCap": market_cap,
+                    "marketCapFormatted": format_number(market_cap),
+                    "pe": pe,
+                    "roe": roe,
+                }
+            )
+
             if len(results) >= 10:
                 break
-                
+
         except PROVIDER_ERRORS:
             continue
-    
+
     return {"results": results}

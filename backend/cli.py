@@ -1,50 +1,42 @@
 import argparse
 import json
 
-from main import (
-    PROVIDER_ERRORS,
-    aggregate_news_sentiment,
-    analyze_news_articles,
-    balance_for,
-    build_ai_analysis,
-    build_recommendation_payload,
-    extract_yahoo_news_articles,
-    quote_info,
-    safe_get,
-    year_for,
-)
+if __package__:
+    from . import main as api
+else:
+    import main as api
 
 
 def analyze_symbol(symbol: str) -> dict:
     try:
-        info = quote_info(symbol)
-        balance_sheet = balance_for(symbol)
-        hist = year_for(symbol)
-    except PROVIDER_ERRORS:
+        info = api.quote_info(symbol)
+        balance_sheet = api.balance_for(symbol)
+        hist = api.year_for(symbol)
+    except api.PROVIDER_ERRORS:
         return {"symbol": symbol, "error": "Market data unavailable."}
 
-    recommendation = build_recommendation_payload(symbol, info, balance_sheet, hist)
+    recommendation = api.build_recommendation_payload(symbol, info, balance_sheet, hist)
     try:
-        articles = analyze_news_articles(extract_yahoo_news_articles(symbol, 5))
-    except PROVIDER_ERRORS:
+        articles = api.analyze_news_articles(api.extract_yahoo_news_articles(symbol, 5))
+    except api.PROVIDER_ERRORS:
         articles = []
-    news_summary = aggregate_news_sentiment(articles)
-    ai_analysis = build_ai_analysis(
+    news_summary = api.aggregate_news_sentiment(articles)
+    ai_analysis = api.build_ai_analysis(
         recommendation,
         {**news_summary, "articles": articles},
         {
             "symbol": symbol,
-            "name": safe_get(info, "longName", symbol),
-            "price": safe_get(info, "regularMarketPrice"),
-            "change": safe_get(info, "regularMarketChangePercent"),
+            "name": api.safe_get(info, "longName", symbol),
+            "price": api.safe_get(info, "regularMarketPrice"),
+            "change": api.safe_get(info, "regularMarketChangePercent"),
         },
     )
 
     return {
         "symbol": symbol,
-        "name": safe_get(info, "longName", symbol),
-        "price": safe_get(info, "regularMarketPrice"),
-        "change": safe_get(info, "regularMarketChangePercent"),
+        "name": api.safe_get(info, "longName", symbol),
+        "price": api.safe_get(info, "regularMarketPrice"),
+        "change": api.safe_get(info, "regularMarketChangePercent"),
         "recommendation": recommendation,
         "news": {
             **news_summary,
@@ -61,8 +53,12 @@ def analyze_symbol(symbol: str) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Mini AI Market Research Assistant CLI")
-    parser.add_argument("symbols", nargs="+", help="Stock symbols such as AAPL MSFT GOOGL")
+    parser = argparse.ArgumentParser(
+        description="Mini AI Market Research Assistant CLI"
+    )
+    parser.add_argument(
+        "symbols", nargs="+", help="Stock symbols such as AAPL MSFT GOOGL"
+    )
     args = parser.parse_args()
 
     output = [analyze_symbol(symbol.upper()) for symbol in args.symbols[:3]]

@@ -84,6 +84,10 @@ function ScopedWatchlist({ children, storageKey }: { children: React.ReactNode; 
   }, [storageKey])
 
   const addStock = useCallback((symbol: string) => {
+    if (!isReady) {
+      toast.info('Your watchlist is loading. Try again in a moment.')
+      return
+    }
     const ticker = symbol.trim().toUpperCase()
     if (!tickerPattern.test(ticker) || current.current.includes(ticker)) return
     if (current.current.length >= MAX_STOCKS) {
@@ -93,14 +97,15 @@ function ScopedWatchlist({ children, storageKey }: { children: React.ReactNode; 
     save([...current.current, ticker])
     selectSymbol(ticker)
     toast.success(`${ticker} added to your watchlist`)
-  }, [save])
+  }, [isReady, save])
 
   const removeStock = useCallback((symbol: string) => {
+    if (!isReady || !current.current.includes(symbol)) return
     const next = current.current.filter(item => item !== symbol)
     save(next)
     selectSymbol(active => active === symbol ? next[0] ?? 'AAPL' : active)
     toast.info(`${symbol} removed from your watchlist`)
-  }, [save])
+  }, [isReady, save])
 
   return (
     <WatchlistContext.Provider value={{

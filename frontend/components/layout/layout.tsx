@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { usePathname } from 'next/navigation'
 import * as Dialog from '@radix-ui/react-dialog'
 import { SWRConfig } from 'swr'
 import { Header } from './header'
@@ -10,7 +11,10 @@ import { SymbolSearch } from '@/components/ui/symbol-search'
 import { cn } from '@/lib/utils'
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const [compact, setCompact] = useState(false)
+  const terminal = ['/stock-selection', '/intraday'].includes(usePathname())
+  const [compactNav, setCompact] = useState(false)
+  const [compactTerminal, setCompactTerminal] = useState(true)
+  const compact = terminal ? compactTerminal : compactNav
   const [menu, setMenu] = useState(false)
   return (
     <SWRConfig value={{ revalidateOnFocus: false, errorRetryCount: 2, dedupingInterval: 10000 }}>
@@ -28,8 +32,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </Dialog.Portal>
       </Dialog.Root>
       <div className={cn('flex min-h-dvh flex-col', compact ? 'lg:ml-[72px]' : 'lg:ml-[212px] xl:ml-[228px]')}>
-        <Header onMenu={() => setMenu(true)} onToggle={() => setCompact(value => !value)} />
-        <main id="main" className="mx-auto w-full max-w-[1670px] flex-1 px-4 py-5 sm:px-7 sm:py-7 xl:px-9">
+        <Header onMenu={() => setMenu(true)} onToggle={() => terminal ? setCompactTerminal(!compact) : setCompact(!compact)} />
+        <main id="main" className={cn('mx-auto w-full flex-1', terminal ? 'max-w-[1900px] p-3 sm:p-4' : 'max-w-[1670px] px-4 py-5 sm:px-7 sm:py-7 xl:px-9')}>
           {children}
         </main>
         <SiteFooter />

@@ -8,14 +8,30 @@ MIN_TRAIN = 504
 MIN_TEST = 24
 
 
-def _features(close: pd.Series) -> np.ndarray:
+def _features(bars: pd.DataFrame) -> np.ndarray:
+    close = bars["Close"]
     signals = [close.pct_change(days) for days in (5, 20, 60, LOOKBACK)]
     signals.append(close / close.rolling(50).mean() - 1)
     signals.append(close.pct_change().rolling(20).std())
+    # Position inside or beyond the prior range. A missing activity feed gives
+    # a neutral feature, never a made-up volume or a zero-volume sell signal.
+    support = bars.get("Low", close).shift().rolling(20).min()
+    resistance = bars.get("High", close).shift().rolling(20).max()
+    width = (resistance - support).replace(0, np.nan)
+    location = ((close - support) / width - 0.5).clip(-2, 2).fillna(0)
+    signals.extend([location, (location.abs() - 0.5).clip(lower=0) * np.sign(location)])
+    size = bars.get("Ticks", bars.get("Volume"))
+    if size is not None:
+        size = size.where(size >= 0)
+        normal = size.shift().rolling(20).mean().replace(0, np.nan)
+        surprise = (size / normal - 1).clip(-1, 4).fillna(0)
+        signals.extend([surprise, surprise * np.sign(close.diff().fillna(0))])
     return np.column_stack(signals)[LOOKBACK:]
 
 
-def _predict(x: np.ndarray, y: np.ndarray, t: int, horizon: int) -> tuple[float, float, float]:
+def _predict(
+    x: np.ndarray, y: np.ndarray, t: int, horizon: int
+) -> tuple[float, float, float]:
     # Label i covers open i+1 to open i+horizon+1. At close t, the last
     # observable label is i=t-horizon-1, so the slice ends before t-horizon.
     stop = t - horizon
@@ -28,9 +44,13 @@ def _predict(x: np.ndarray, y: np.ndarray, t: int, horizon: int) -> tuple[float,
     # Penalize coefficients on standardized features, leaving the mean unpenalized.
     # Keep the penalty fixed relative to sample size across all validation dates.
     penalty = 0.35 * stop * np.eye(z.shape[1])
-    weights = np.linalg.solve(z.T @ z + penalty, z.T @ (targets - baseline))
+    # Score the original six-feature model on the very same dates.
+    previous = z[:, :6]
+    weights = np.linalg.solve(
+        previous.T @ previous + penalty[:6, :6], previous.T @ (targets - baseline)
+    )
     row = (x[t] - center) / scale
-    original = baseline + row @ weights
+    original = baseline + row[:6] @ weights
 
     # Limit individual shocks using only the training fold. Overlapping targets
     # supply far fewer independent observations than there are daily rows.
@@ -46,24 +66,32 @@ def _predict(x: np.ndarray, y: np.ndarray, t: int, horizon: int) -> tuple[float,
     effective_n = stop / horizon
     # Shrink noisy estimates toward zero, equivalent to 30 independent
     # zero-return periods. The same constants apply across all assets.
-    estimate = (median + np.clip(row, -3, 3) @ robust_weights) * effective_n / (effective_n + 30)
+    estimate = (
+        (median + np.clip(row, -3, 3) @ robust_weights)
+        * effective_n
+        / (effective_n + 30)
+    )
     return float(estimate), float(baseline), float(original)
 
 
-def five_session_signals(bars: pd.DataFrame, start: int, stop: int, cost_bps: float) -> np.ndarray:
+def five_session_signals(
+    bars: pd.DataFrame, start: int, stop: int, cost_bps: float
+) -> np.ndarray:
     """Recompute at each decision close and execute one open later."""
-    x = _features(bars["Close"])
+    x = _features(bars)
     opens = bars["Open"].to_numpy(dtype=float)[LOOKBACK:]
     horizon = 5
-    y = opens[horizon + 1:] / opens[1:-horizon] - 1
+    y = opens[horizon + 1 :] / opens[1:-horizon] - 1
     signals = []
     for entry in range(start, stop, horizon):
         t = entry - 1 - LOOKBACK
         if t - horizon < 126:
             raise ValueError("Not enough training data before first entry.")
         forecast, _, _ = _predict(x, y, t, horizon)
-        signals.append(int(np.sign(forecast)) if abs(forecast) > 2 * cost_bps / 10_000 else 0)
-    return np.repeat(signals, horizon)[:stop - start]
+        signals.append(
+            int(np.sign(forecast)) if abs(forecast) > 2 * cost_bps / 10_000 else 0
+        )
+    return np.repeat(signals, horizon)[: stop - start]
 
 
 def _wealth(prices: np.ndarray, positions: np.ndarray, fee: float) -> np.ndarray:
@@ -91,9 +119,10 @@ def build_forecast(
         raise ValueError("Choose 5 or 20 sessions and a cost between 0 and 200 bps.")
     if hist.empty or not {"Open", "Close"}.issubset(hist):
         raise ValueError("Daily opening and closing prices are unavailable.")
-    bars = hist.loc[~hist.index.duplicated(keep="last"), ["Open", "Close"]].sort_index()
+    bars = hist.loc[~hist.index.duplicated(keep="last")].sort_index()
     # Do not silently bridge gaps by removing rows with invalid prices.
-    if not np.isfinite(bars).all().all() or (bars <= 0).any().any():
+    prices = bars[["Open", "Close"]]
+    if not np.isfinite(prices).all().all() or (prices <= 0).any().any():
         raise ValueError("Price history contains invalid opening or closing prices.")
 
     # The commodity feed offers about 500 daily candles. Keep the same
@@ -107,10 +136,12 @@ def build_forecast(
             f"At least {needed} completed trading sessions are needed for this horizon."
         )
 
-    x = _features(bars["Close"])
+    x = _features(bars)
     opens = bars["Open"].to_numpy(dtype=float)[LOOKBACK:]
     y = opens[horizon + 1 :] / opens[1:-horizon] - 1
-    estimates, baseline, original = np.array([_predict(x, y, t, horizon) for t in origins]).T
+    estimates, baseline, original = np.array(
+        [_predict(x, y, t, horizon) for t in origins]
+    ).T
     realized = y[list(origins)]
     residuals = realized - estimates
     forecast, _, _ = _predict(x, y, len(x) - 1, horizon)

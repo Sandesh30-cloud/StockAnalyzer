@@ -28,7 +28,9 @@ export function formatPrice(value: number | null | undefined, prefix = '') {
 
 export function percent(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return '—'
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+  const decimals = value !== 0 && Math.abs(value) < 0.005 ? 3 : 2
+  if (Math.abs(value) < 0.0005) return '0.00%'
+  return `${value > 0 ? '+' : ''}${value.toFixed(decimals)}%`
 }
 
 export function formatValue(value: number | null | undefined, suffix = '', decimals = 2) {

@@ -22,6 +22,7 @@ function GoogleButton() {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!ready || !container.current) return
@@ -40,7 +41,7 @@ function GoogleButton() {
         if (!response.ok || !(await refresh())?.account) throw new Error()
         toast.success('Signed in with Google')
       } catch {
-        setError('Could not verify your sign-in. Check that cookies are enabled, then reopen this dialog.')
+        setError('Could not verify your sign-in. Check that cookies are enabled and try again.')
       } finally {
         setPending(false)
       }
@@ -59,10 +60,13 @@ function GoogleButton() {
       google.accounts.id.renderButton(target, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with' })
     }
     initialize().catch(() => {
-      if (!signal.aborted) setError('Could not start Google sign-in. Reopen this dialog to retry.')
+      if (!signal.aborted) setError('Could not start Google sign-in. Please try again.')
     })
-    return () => controller.abort()
-  }, [ready, refresh])
+    return () => {
+      controller.abort()
+      target.replaceChildren()
+    }
+  }, [ready, refresh, attempt])
 
   return (
     <div className="text-center">
@@ -71,6 +75,12 @@ function GoogleButton() {
       {!error && (!ready || pending) && <p className="text-sm text-muted-foreground">{pending ? 'Signing in…' : 'Loading Google…'}</p>}
       <div ref={container} className={error || pending ? 'hidden' : 'flex min-h-10 justify-center'} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error && ready && (
+        <button className="mt-2 text-sm font-medium text-primary" onClick={() => {
+          setError('')
+          setAttempt(value => value + 1)
+        }}>Try again</button>
+      )}
     </div>
   )
 }
@@ -122,7 +132,9 @@ export function AccountMenu() {
               <LogOut size={16} />{signingOut ? 'Signing out…' : 'Sign out'}
             </button>
           ) : isLoading ? <p role="status">Checking your account…</p> : error ? (
-            <button className="primary-button w-full" onClick={() => void refresh()}>Retry account check</button>
+            <button className="primary-button w-full" onClick={() => {
+              void refresh().catch(() => toast.error('Could not check your account. Please try again.'))
+            }}>Retry account check</button>
           ) : configured ? <GoogleButton /> : (
             <div className="rounded-xl bg-muted p-4 text-sm">
               <p className="font-medium">Google sign-in needs setup</p>
