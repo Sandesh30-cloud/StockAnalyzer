@@ -1,5 +1,6 @@
 'use client'
 
+import { APP_NAME } from '@/lib/brand'
 import { useEffect, useRef, useState } from 'react'
 import Script from 'next/script'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -116,7 +117,7 @@ export function AccountMenu() {
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm" />
         <Dialog.Content className="panel fixed top-1/2 left-1/2 z-50 w-[min(92vw,390px)] -translate-1/2 space-y-5 p-5 shadow-xl sm:p-6">
           <div className="flex items-center justify-between gap-3">
-            <Dialog.Title className="text-lg font-semibold">{account ? 'Your account' : 'Sign in to StockAnalyzer'}</Dialog.Title>
+            <Dialog.Title className="text-lg font-semibold">{account ? 'Your account' : 'Sign in to ' + APP_NAME}</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="Close account"><X size={18} /></Dialog.Close>
           </div>
           {account && <div className="break-words">

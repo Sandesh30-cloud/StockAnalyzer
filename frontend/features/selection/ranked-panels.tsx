@@ -4,7 +4,7 @@ import { formatQuote } from '@/features/market/quotes'
 import { percent } from '@/lib/format/currency'
 import { clock, shortSymbol } from '../order-blocks/types'
 import { rewardRisk } from '../order-blocks/scenarios'
-import type { FastQuote } from './monitor'
+import { quoteLabel, type FastQuote } from './monitor'
 import { columns, pattern, pricePath, sessionInterest, shortlist, type Mode } from './selection'
 import type { FlowRow, Interest, SelectionProps, Side } from './types'
 import styles from './selection.module.css'
@@ -69,7 +69,7 @@ function Pick({ row, rank, side, volume, oi, update }: {
   const stamp = newer?.kind === 'quote' ? new Date(newer.asOf * 1000).toLocaleTimeString('en-GB', {
     timeZone: row.timeZone, timeStyle: 'medium',
   }) : newer ? clock(newer.asOf, row.timeZone, false) : through
-  const label = newer ? newer.kind === 'quote' ? 'Upstox LTP' : 'Yahoo 1m' : row.interval + 'm close'
+  const label = newer ? quoteLabel(newer) : row.interval + 'm close'
   return (
     <>
       <span className="flex w-full items-center justify-between gap-2 text-xs">
@@ -151,13 +151,13 @@ export function RankedPanels({ side, mode, rows, interest, quotes, onSelect, onH
         </div> :
           <div className={styles.matrix}>
             {columns(visible).map((group, i) => (
-              <div key={i} className={styles.column} style={{ flex: group.length >= 7 ? 1 : group.length >= 5 ? 1.13 : group.length === 4 ? 1.24 : 1.42 }}>
+              <div key={i} className={styles.column} data-dense={group.length >= 7} style={{ flex: group.length >= 7 ? 1 : group.length >= 5 ? 1.13 : group.length === 4 ? 1.24 : 1.42 }}>
                 {group.map(row => {
                   const rank = visible.indexOf(row) + 1
                   const oi = group.length <= 3 && sessionInterest(row, interest[row.symbol])
                   const profileTitle = row.poc != null ? 'Peak at ' + formatQuote(row.symbol, row.poc, row.currencySymbol) : 'Price path · No volume'
                   return (
-                    <button key={row.symbol} {...controls(row, 'profile')} className={styles.tile}
+                    <button key={row.symbol} {...controls(row, 'profile')} data-flow-tile={row.symbol} className={styles.tile}
                       title={`${row.symbol} · ${volume ? '5m ' + percent(row.move5mPct) + ' · ' + ratio(row) : row.strength.toFixed(2) + '×'} · ${profileTitle}`}>
                       <span className="flex w-full items-center justify-between gap-1 font-semibold">
                         <span className="truncate">{shortSymbol(row.symbol)}</span>

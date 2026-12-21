@@ -72,6 +72,36 @@ class StrengthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             liquidity.strength(self.day, self.daily.tail(10), self.now)
 
+    def test_an_empty_scan_expires_at_the_next_minute(self):
+        with patch.object(terminal, "pd", wraps=pd) as clock:
+            clock.Timestamp.now.return_value = self.start + pd.Timedelta(seconds=59)
+            self.assertEqual(terminal._expiry("SBIN.NS", None, 100), 102)
+            clock.Timestamp.now.return_value = self.start
+            self.assertEqual(terminal._expiry("SBIN.NS", None, 100), 130)
+
+    def test_nse_close_needs_the_final_minute(self):
+        end = self.start + pd.Timedelta(minutes=375)
+        bars = self.day.copy()
+        bars.index = pd.date_range(
+            end=end - pd.Timedelta(minutes=1), periods=10, freq="min"
+        )
+        bars.attrs["quoteInfo"] = {
+            "currentTradingPeriod": {"regular": {"end": int(end.timestamp())}}
+        }
+        with (
+            patch.object(terminal, "pd", wraps=pd) as clock,
+            patch.object(terminal.nse_intraday, "public_minutes") as feed,
+            patch.object(terminal, "_history", return_value=self.daily),
+        ):
+            clock.Timestamp.now.return_value = end + pd.Timedelta(seconds=15)
+            clock.Timestamp.side_effect = pd.Timestamp
+            feed.return_value = bars.iloc[:-1]
+            pending, _ = terminal._scan.__wrapped__("SBIN.NS", "SBIN.NS")
+            self.assertEqual(pending["status"], "stale")
+            feed.return_value = bars
+            final, _ = terminal._scan.__wrapped__("SBIN.NS", "SBIN.NS")
+            self.assertEqual(final["status"], "closed")
+
     def test_incomplete_buckets_and_missing_activity(self):
         self.day.loc[self.day.index[7], "Volume"] = None
         sample = pd.concat([self.day.drop(self.day.index[2]), self.day.tail(1)])

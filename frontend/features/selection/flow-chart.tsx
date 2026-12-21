@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { percent } from '@/lib/format/currency'
 import { clock, shortSymbol } from '../order-blocks/types'
-import { columns, pricePath } from './selection'
+import { connectorPath, tileRoutes } from './connectors'
+import { pricePath } from './selection'
 import type { FlowRow, SelectionProps } from './types'
+import styles from './selection.module.css'
 
 const up = 'var(--success)'
 const down = 'var(--destructive)'
@@ -12,7 +14,7 @@ const neutral = 'var(--muted-foreground)'
 const top = 12
 const left = 10
 
-function geometry(rows: FlowRow[], width: number, height: number, bullish: FlowRow[], bearish: FlowRow[]) {
+function geometry(rows: FlowRow[], width: number, height: number) {
   const data = rows.filter(row => row.path.length > 1).map(row => ({
     row, start: row.path[0][0], move: row.path[row.path.length - 1][1],
   })).sort((a, b) => b.move - a.move || a.row.symbol.localeCompare(b.row.symbol))
@@ -59,19 +61,6 @@ function geometry(rows: FlowRow[], width: number, height: number, bullish: FlowR
     })
   })
 
-  // Align with the nearest column, including when the board has fewer than 20 names.
-  const panel = (height + 42 - 8) / 2
-  const links = [bullish, bearish].flatMap((ranked, index) => {
-    const first = columns(ranked)[0] ?? []
-    return first.flatMap((row, i) => {
-      const line = lines.find(l => l.row.symbol === row.symbol)
-      if (!line) return []
-      const from = end + line.bar
-      const to = index * (panel + 8) + 32 - 41 + (panel - 32) * (i + 0.5) / first.length
-      const d = `M${from} ${line.last.y} C${ladder + 4} ${line.last.y} ${width - 15} ${to} ${width} ${to}`
-      return { line, d, to }
-    })
-  })
   const division = Math.max(1, Math.min(Math.floor(duration / 300), small ? 3 : 5))
   const times = Array.from({ length: division + 1 }, (_, i) => {
     const elapsed = i === division ? duration : Math.round(i * duration / division / 300) * 300
@@ -87,29 +76,65 @@ function geometry(rows: FlowRow[], width: number, height: number, bullish: FlowR
   for (let i = Math.ceil(-low / interval); i <= Math.floor(high / interval); i++) {
     if (i) levels.push({ y: y(i * interval), text: Number((i * interval).toPrecision(3)) + '%' })
   }
-  return { bottom, end, ladder, zero, lines, links, times, labels, labelWidth, levels, small }
+  return { bottom, end, ladder, zero, lines, times, labels, labelWidth, levels, small }
 }
 
 type Line = ReturnType<typeof geometry>['lines'][number]
 type Cursor = { symbol: string; time: number }
 
+function useChartLayout(bullish: FlowRow[], bearish: FlowRow[]) {
+  const host = useRef<HTMLDivElement>(null)
+  const [layout, setLayout] = useState({ width: 460, height: 600, routes: [] as ReturnType<typeof tileRoutes> })
+  // Read positions after React commits the new ranking. A ticker can switch
+  // sides or slots even when neither the board nor the chart changes size.
+  useLayoutEffect(() => {
+    const plot = host.current
+    const desk = plot?.closest('.' + styles.desk)
+    if (!plot || !desk) return
+    const matrices = Array.from(desk.querySelectorAll('.' + styles.matrix))
+    const measure = () => {
+      const origin = plot.getBoundingClientRect()
+      if (!origin.width || !origin.height) return
+      const routes = matrices.flatMap(matrix => {
+        const bounds = matrix.getBoundingClientRect()
+        if (bounds.left < origin.right) return [] // Stacked layout.
+        const columns = Array.from(matrix.querySelectorAll('.' + styles.column), column =>
+          Array.from(column.querySelectorAll<HTMLElement>('[data-flow-tile]'), tile => {
+            const box = tile.getBoundingClientRect()
+            return {
+              symbol: tile.dataset.flowTile!, left: box.left - origin.left, right: box.right - origin.left,
+              top: box.top - origin.top, bottom: box.bottom - origin.top,
+            }
+          }))
+        return tileRoutes(columns, bounds.top - origin.top, bounds.bottom - origin.top)
+      })
+      setLayout({ width: origin.width, height: origin.height, routes })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(plot)
+    matrices.forEach(matrix => observer.observe(matrix))
+    return () => observer.disconnect()
+  }, [bullish, bearish])
+  return { host, ...layout }
+}
+
 export function FlowChart({ rows, bullish, bearish, highlight, onHighlight, onSelect }: SelectionProps & {
   bullish: FlowRow[]; bearish: FlowRow[]
 }) {
-  const host = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ width: 460, height: 600 })
+  const { host, width, height, routes } = useChartLayout(bullish, bearish)
   const [cursor, setCursor] = useState<Cursor | null>(null)
-  useEffect(() => {
-    if (!host.current) return
-    const observer = new ResizeObserver(([{ contentRect }]) => {
-      setSize({ width: Math.max(180, Math.floor(contentRect.width)), height: Math.max(220, Math.floor(contentRect.height)) })
+  const { bottom, end, ladder, zero, lines, labels, labelWidth, times, levels, small } =
+    useMemo(() => geometry(rows, width, height), [rows, width, height])
+  const links = useMemo(() => {
+    const bySymbol = new Map(lines.map(line => [line.row.symbol, line]))
+    return routes.flatMap(({ symbol, target, via }) => {
+      const line = bySymbol.get(symbol)
+      if (!line) return []
+      const d = connectorPath({ x: end + line.bar, y: line.last.y }, via)
+      return [{ line, d, target }]
     })
-    observer.observe(host.current)
-    return () => observer.disconnect()
-  }, [])
-  const { width, height } = size
-  const { bottom, end, ladder, zero, lines, labels, labelWidth, links, times, levels, small } =
-    useMemo(() => geometry(rows, width, height, bullish, bearish), [rows, width, height, bullish, bearish])
+  }, [lines, routes, end])
   const index = lines.findIndex(l => l.row.symbol === (cursor?.symbol || highlight))
   const active = lines[index]
   const point = active?.points.find(p => p.time === cursor?.time) ?? active?.last
@@ -173,7 +198,7 @@ export function FlowChart({ rows, bullish, bearish, highlight, onHighlight, onSe
   }
 
   return (
-    <div ref={host} className="relative h-full min-w-0 overflow-hidden">
+    <div ref={host} className="relative z-[1] h-full min-w-0">
       {!lines.length ? (
         <div className="grid h-full place-items-center px-4 text-center text-xs text-muted-foreground">
           No eligible paths yet. Check quote times or widen your filter.
@@ -183,7 +208,7 @@ export function FlowChart({ rows, bullish, bearish, highlight, onHighlight, onSe
           aria-label="Returns since open. Browse symbols with up and down, times with left and right, Enter to open the chart."
           aria-valuemin={1} aria-valuemax={lines.length} aria-valuenow={Math.max(1, index + 1)}
           aria-valuetext={active ? `${active.row.symbol}, ${percent(point.value)} at ${clock(point.time, active.row.timeZone)}` : undefined}
-          className="block touch-pan-y font-mono select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className={`${styles.plot} block touch-pan-y font-mono select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}
           style={{ cursor: cursor ? 'pointer' : 'crosshair' }}
           onPointerMove={event => { const hit = pick(event); inspect(hit.line, hit.time) }}
           onPointerLeave={() => inspect()} onPointerCancel={() => inspect()}
@@ -213,15 +238,11 @@ export function FlowChart({ rows, bullish, bearish, highlight, onHighlight, onSe
               </g>
             ))}
             {levels.map(level => (
-              <g key={level.text}>
-                <line x1={left} x2={ladder} y1={level.y} y2={level.y} stroke="var(--border)" opacity={0.75} />
-                <text x={width - 2} y={level.y + 3} textAnchor="end">{level.text}</text>
-              </g>
+              <line key={level.text} x1={left} x2={ladder} y1={level.y} y2={level.y} stroke="var(--border)" opacity={0.75} />
             ))}
             <line x1={4} y1={top} x2={4} y2={zero} stroke={up} strokeWidth={2} />
             <line x1={4} y1={zero} x2={4} y2={bottom} stroke={down} strokeWidth={2} />
             <line x1={left} x2={ladder} y1={zero} y2={zero} stroke="var(--foreground)" opacity={0.6} />
-            <text x={width - 2} y={zero + 3} textAnchor="end">0%</text>
           </g>
           <rect x={end} width={ladder - end} y={top} height={zero - top} fill={up} opacity={0.06} />
           <rect x={end} width={ladder - end} y={zero} height={bottom - zero} fill={down} opacity={0.06} />
@@ -234,13 +255,21 @@ export function FlowChart({ rows, bullish, bearish, highlight, onHighlight, onSe
               </g>
             ))}
           </g>
-          <g className="hidden @min-[1060px]:block">
-            {links.map(({ line, d, to }) => (
-              <g key={line.row.symbol} data-symbol={line.row.symbol} opacity={line === active ? 1 : 0.44}>
-                <path d={d} stroke={line.color} fill="none" strokeWidth={line === active ? 1.8 : 0.85} />
-                <circle cx={width - 2} cy={to} r={1.7} fill={line.color} />
+          <g className={styles.connections} fill="none" strokeLinecap="round">
+            {links.map(({ line, d, target }) => (
+              <g key={line.row.symbol} data-symbol={line.row.symbol} opacity={active && line !== active ? 0.12 : 1}>
+                {line.last.x < end && <line x1={line.last.x} x2={end} y1={line.last.y} y2={line.last.y}
+                  stroke={line.color} strokeDasharray="2 3" opacity={line === active ? 1 : 0.45} />}
+                <path d={d} stroke={line.color} strokeWidth={line === active ? 2 : 1} opacity={line === active ? 1 : 0.47} />
+                <circle cx={target.x} cy={target.y} r={line === active ? 3.5 : 2.2} fill={line.color}
+                  stroke="var(--background)" strokeWidth={1} pointerEvents="none" />
               </g>
             ))}
+          </g>
+          <g fontSize={small ? 9 : 10} fill={neutral} stroke="var(--card)" strokeWidth={3}
+            paintOrder="stroke" textAnchor="end" pointerEvents="none">
+            {levels.map(level => <text key={level.text} x={width - 2} y={level.y + 3}>{level.text}</text>)}
+            <text x={width - 2} y={zero + 3}>0%</text>
           </g>
           {active && (
             <g pointerEvents="none" strokeLinecap="round">

@@ -1,6 +1,6 @@
-# StockAnalyzer
+# QUANTARA
 
-StockAnalyzer is a market research dashboard built with FastAPI and Next.js. It tracks stocks, currency pairs, gold and US crude oil. Use Forecast to compare a statistical trading rule against buy-and-hold after costs. Insights uses a separate rule-based score for fundamentals, price trends and news.
+QUANTARA is a market research dashboard built with FastAPI and Next.js. It tracks stocks, currency pairs, gold and US crude oil. Use Forecast to compare a statistical trading rule against buy-and-hold after costs. Insights uses a separate rule-based score for fundamentals, price trends and news.
 
 ## Intraday and options
 
@@ -67,13 +67,19 @@ Active quotes leave the shortlist and stock selection rankings when a scan fails
 
 Open **Stock selection** at `/stock-selection` and choose NSE F&O, US stocks, FX, gold & oil or your watchlist. Compare each symbol's movement from its session open. Point to a line or tile to highlight the symbol, or use the arrow keys on the chart and press Enter. Search by name or ticker to open a chart even if it falls outside the top 20.
 
-Each side displays up to 20 leaders by session strength. The tiles show change from the open. Each bar's volume is assigned to one of 18 bands using the average of its high, low and close. The midpoint of the busiest band estimates the peak activity price. Gold and oil use broker tick counts. If activity data is unavailable, the tile shows the price path instead.
+**NSE quotes** track NIFTY, BANKNIFTY and three stocks. Use the dropdowns to change stocks. Select a price to open Intraday & options. During weekday monitoring from 09:15 to 15:30 IST, the strip checks Yahoo Finance every 20 seconds or [Upstox snapshots](https://upstox.com/developer/api-documentation/get-full-market-quote-v3/) every 10 seconds with the optional backend token described above. Public quotes can lag. Each price shows the observation time, while “Checked” records the server refresh. Broker index times are snapshot times. A positive share count over a time interval is the change in cumulative reported volume between two fresh observations from the same source. A plain volume figure is the session total.
 
-Focus cards show change from the prior close. Up to three stocks qualify per side after sector and opening gap checks. **Retested** requires an active five-minute zone in the same direction as the session and a later candle touching it. The chart marks the first such touch and reports the time that candle closed. The card omits the reward estimate if the zone opposes the session move. Open a chart to adjust the assumed cost per fill.
+Rankings use completed public candles, even when a newer price appears on a focus card. The first NSE scan runs just after 09:16 IST. The board aims to refresh shortly after each minute closes. Delayed rows leave the rankings. After hours the board shows dated results for review and checks for missing closing prices through 15:45 IST. The polling schedule does not account for holidays or special sessions.
+
+**Leaders** displays up to 20 stocks on each side by session strength. Choose **Top 20** to restrict the chart to these names. The tiles show change from the open. Each bar's volume is assigned to one of 18 bands using the average of its high, low and close. The midpoint of the busiest band estimates the peak activity price. Gold and oil use broker tick counts. If activity data is unavailable, the tile shows the price path instead.
+
+**5m volume** divides activity in the latest five completed minutes by the average of the previous four five-minute windows. It needs 25 uninterrupted minutes and a positive baseline. The filter starts at 1.5×. Stocks with rising and falling five-minute prices are ranked separately. Focus cards show the five-minute move in this view. **Volume alerts** are optional in-page notifications. A stock must newly cross the selected threshold on consecutive one-minute closes in the same session, with the latest close at most 90 seconds old. Alerts pause when this view is hidden, data is delayed or a scan fails. They exclude tick counts and closed sessions.
+
+In other views, focus cards show change from the prior close. Up to three stocks qualify per side after sector and opening gap checks. **Retested** requires an active five-minute zone in the same direction as the session and a later candle touching it. The chart marks the first such touch and reports the time that candle closed. The card omits the reward estimate if the zone opposes the session move. Open a chart to adjust the assumed cost per fill.
 
 **OI build-up** uses [NSE end-of-day futures reports](https://www.nseindia.com/all-reports-derivatives). The scanner totals open interest over stock futures expiries shared by two reports and compares closing prices for the nearest shared expiry. Rising interest with a rising futures price is labeled long build-up, and rising interest with a falling price is labeled short build-up. These labels are estimates. The filter and cards require a report matching the price session date. Prior reports can still be inspected with their dates in the chart. Intraday scanning works independently of report availability.
 
-Use `GET /order-blocks?symbols=FORTIS.NS,TATAELXSI.NS&flow=true` for session paths, profiles and levels. `GET /futures-oi` returns the separate dated futures data.
+Use `GET /selection/quotes?symbols=SBIN.NS,INFY.NS` for the two indices and up to three tracked stocks. The broker response can also include other fresh NSE F&O quotes. Use `GET /order-blocks?symbols=FORTIS.NS,TATAELXSI.NS&flow=true` for session paths, profiles and levels. `GET /futures-oi` returns the separate dated futures data.
 
 ## Trading journal
 
@@ -218,7 +224,7 @@ It returns:
 ## Project Structure
 
 ```text
-StockAnalyzer/
+QUANTARA/
 ├── backend/
 │   ├── cli.py
 │   ├── main.py
@@ -265,7 +271,7 @@ To analyze up to three stocks from the repository root, run the CLI or its insta
 ```bash
 python3 -B -m backend.cli AAPL MSFT GOOGL
 # or
-market-assistant AAPL MSFT GOOGL
+quantara AAPL MSFT GOOGL
 ```
 
 ## Dashboard
@@ -278,7 +284,7 @@ market-assistant AAPL MSFT GOOGL
 
 Demo video:
 
-[StockAnalyzer Demo Video](https://youtu.be/5ghnGrWl-SA?si=wDY5NcEY-S8k7ASw)
+[QUANTARA Demo Video](https://youtu.be/5ghnGrWl-SA?si=wDY5NcEY-S8k7ASw)
 
 
 ## Verification
@@ -299,6 +305,6 @@ npm run build
 
 ## Notes
 
-- StockAnalyzer uses live Yahoo Finance data, so results can vary slightly over time
+- QUANTARA uses live Yahoo Finance data, so results can vary slightly over time
 - the dashboard refreshes major analysis views every 60 seconds
 - Company logos come from [Stock Ticker Icons](https://github.com/jiminkim408/stock-ticker-icons).

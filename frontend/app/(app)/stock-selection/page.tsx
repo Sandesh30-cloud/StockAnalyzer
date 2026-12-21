@@ -28,6 +28,10 @@ const markets = { nse: 'NSE F&O', us: 'US stocks', macro: 'FX, gold & oil', watc
 type Market = keyof typeof markets
 type Universe = { asOf: string; nse: string[]; us: string[]; macro: string[] }
 const modes: Mode[] = ['Leaders', '5m volume', 'Retested', 'OI build-up']
+const reportDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' })
+const nseTime = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata',
+})
 const priority = ['RELIANCE.NS', 'ICICIBANK.NS', 'SBIN.NS', 'FORTIS.NS', 'TATAELXSI.NS', 'CIPLA.NS',
   'HDFCBANK.NS', 'INFY.NS', 'LT.NS', 'TCS.NS', 'BHARTIARTL.NS', 'AXISBANK.NS']
 
@@ -58,7 +62,7 @@ function Guide() {
       <div><strong className="block text-foreground">1 · Compare movement</strong>
         Each line starts at the first available session price. The chart excludes delayed rows. Choose Top 20 to isolate the leaders on each side. Select a line or tile to open a chart. On NSE, change the tracked stocks using their dropdowns. Select a price for options.</div>
       <div><strong className="block text-foreground">2 · Narrow the top 20</strong>
-        Leaders ranks one-sided moves against the usual range. The 5m volume view ranks the whole scan by activity in the latest five completed minutes vs the average of the four previous five-minute windows. It groups stocks by their five-minute return. Gold and oil use ticks. Dotted marks show the last close.</div>
+        The Leaders view ranks one-sided moves against the usual range. The 5m volume view ranks the whole scan by activity in the latest five completed minutes vs the average of the four previous five-minute windows. It groups stocks by their five-minute return. Gold and oil use ticks. Dotted marks show the last close.</div>
       <div><strong className="block text-foreground">3 · Inspect three setups</strong>
         Focus shows up to three leaders per side with at most two per sector. Wide opening gaps are excluded. Retested requires an aligned zone and a later touch. OI build-up requires rising futures interest and a matching price direction on the same date. Neither price nor OI identifies institutional trades.</div>
       <div className="md:col-span-3">Public prices may lag. The NSE strip polls Yahoo every 20 seconds during weekday monitoring, or the configured broker every 10 seconds. Index broker times are snapshot times. A +volume count measures extra reported shares between successive updates over the indicated seconds. Rankings use completed public bars. Alerts require a new threshold crossing on consecutive, recent one-minute closes while this tab is visible.</div>
@@ -126,7 +130,9 @@ function Session({ symbols, nse }: { symbols: string[]; nse?: string[] }) {
     const check = baseline.current
     baseline.current = lastSuccessAt
     if (!check || Date.now() - check > 120_000) return
-    const crossed = volumeCrossings(scan.prior, scan.rows, Math.floor(Date.now() / 1000), minimum)
+    const checked = Math.floor(Date.now() / 1000)
+    const crossed = volumeCrossings(scan.prior, scan.rows, checked, minimum)
+      .filter(row => !row.symbol.endsWith('.NS') || nseWindow(checked))
     if (crossed.length) toast(crossed.length + ' crossed ' + minimum + '× volume', {
       description: crossed.slice(0, 4).map(r => shortSymbol(r.symbol) + ' ' + r.volumeRatio5m!.toFixed(2) + '× · ' + percent(r.move5mPct)).join(' / '),
       action: { label: 'View chart', onClick: () => setSelected(crossed[0].symbol) },
@@ -141,6 +147,8 @@ function Session({ symbols, nse }: { symbols: string[]; nse?: string[] }) {
   const sameTime = rows.every(r => r.through === latest?.through)
   const closed = rows.length > 0 && rows.every(item => item.status === 'closed')
   const delayed = rows.filter(item => item.status === 'stale').length
+  const alertReady = volume && !error && eligible.some(r => r.status === 'active' && r.interval === 1 &&
+    r.volumeKind === 'exchange' && r.volumeRatio5m != null && (!r.symbol.endsWith('.NS') || nseWindow(now)))
   function select(symbol: string) {
     setSelected(symbol)
     setHighlight('')
@@ -158,17 +166,23 @@ function Session({ symbols, nse }: { symbols: string[]; nse?: string[] }) {
           ))}
         </div>
         <button aria-label="How stock selection works" aria-expanded={guide} onClick={() => setGuide(!guide)} className="icon-button size-8"><Info size={16} /></button>
-        <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground max-sm:order-last max-sm:ml-0 max-sm:w-full">
+        <div className="ml-auto flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground max-sm:order-last max-sm:ml-0 max-sm:w-full sm:flex-1 sm:justify-end">
           {latest && <span className="inline-flex items-center gap-1.5"><span className={cn('size-1.5 rounded-full bg-muted-foreground', !closed && !delayed && 'bg-success', delayed && 'bg-warning')} />
-            {delayed ? `${delayed} delayed` : closed ? 'Session close' : 'Bar close'} · {!sameTime && 'Latest '}{clock(latest.through, latest.timeZone)}</span>}
-          {hasNse && <span>{report ? 'Futures OI · EOD ' + report.asOf : oi.isLoading ? 'Loading futures OI…' : 'Futures OI unavailable'}</span>}
-          <span role="status">{loading ? `Scanning ${progress}/${symbols.length}` : `${rows.length}/${symbols.length} scanned`}</span>
-          {!!nextRefreshAt && <Countdown key={nextRefreshAt} until={nextRefreshAt} />}
-          <button aria-label="Refresh stock selection" disabled={loading} onClick={() => { refresh(); if (hasNse) void oi.mutate() }} className="icon-button size-7">
-            <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
-          </button>
+            {delayed ? `${delayed} delayed` : closed ? 'Close' : 'Bar close'} · {!sameTime && 'Latest '}
+            {nse ? nseTime.format(latest.through * 1000) + ' IST' : clock(latest.through, latest.timeZone)}</span>}
+          {hasNse && <span title={report && 'Futures open interest at close on ' + report.asOf}>
+            {report ? 'Futures OI · EOD ' + reportDay.format(Date.parse(report.asOf)) : oi.isLoading ? 'Loading futures OI…' : 'Futures OI unavailable'}
+          </span>}
+          <span role="status">{scan.awaitingFirstBar ? 'First bar at 09:16 IST' :
+            loading ? `Scanning ${progress}/${symbols.length}` : `${rows.length}/${symbols.length} scanned`}</span>
+          <span className="inline-flex items-center gap-1 max-sm:ml-auto">
+            {!!nextRefreshAt && <Countdown key={nextRefreshAt} until={nextRefreshAt} />}
+            <button aria-label="Refresh stock selection" disabled={loading} onClick={() => { refresh(); if (hasNse) void oi.mutate() }} className="icon-button size-7">
+              <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
+            </button>
+          </span>
         </div>
-        <form className="relative flex h-9 min-w-0 items-center gap-2 rounded-lg border bg-card px-3 focus-within:border-primary max-sm:w-full"
+        <form className="relative flex h-9 min-w-0 items-center gap-2 rounded-lg border bg-card px-3 focus-within:border-primary max-sm:w-full sm:w-44"
           onSubmit={e => { e.preventDefault(); if (matches.length) select(matches[0].symbol) }}
           onKeyDown={e => { if (e.key === 'Escape') setQuery('') }}>
           <Search size={15} className="text-muted-foreground" />
@@ -196,16 +210,16 @@ function Session({ symbols, nse }: { symbols: string[]; nse?: string[] }) {
         <span className="text-muted-foreground">vs prior 20m average · {eligible.filter(r => r.volumeRatio5m != null).length} comparable · {bullish.length + bearish.length} moving</span>
         <button aria-pressed={notify} onClick={() => setNotify(!notify)} className="ml-auto inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 aria-pressed:bg-accent aria-pressed:text-primary">
           {notify ? <Bell size={13} /> : <BellOff size={13} />}
-          Volume alerts {notify ? error || closed || !eligible.some(r => r.status === 'active') || (nse && !nseWindow(now)) ? 'paused' : 'on' : 'off'}
+          Volume alerts {notify ? alertReady ? 'on' : 'paused' : 'off'}
         </button>
       </div>}
       {error && rows.length > 0 && <div className="text-xs text-warning" role="alert">{error} {hasScan ? 'Showing the last scan.' : 'Results are incomplete.'}</div>}
       {missing.length > 0 && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Missing data for {missing.length} symbols</summary>{missing.join(', ')}</details>}
       {mode === 'OI build-up' && <p className="text-xs text-muted-foreground">Only matching session dates qualify. NSE publishes futures interest after market close.</p>}
       {rows.length === 0 ? error ? <DataError error={error} retry={refresh} /> : <Skeleton className="h-[65vh] w-full rounded-xl" /> : (
-        <div className={styles.shell}>
+        <div className={styles.shell} data-monitor={!!nse}>
           <div className={styles.desk}>
-            <section aria-label="Market paths" className={cn(styles.chart, 'panel grid grid-rows-[40px_minmax(0,1fr)] overflow-hidden rounded-xl')}>
+            <section aria-label="Market paths" className={cn(styles.chart, 'panel grid grid-rows-[40px_minmax(0,1fr)] rounded-xl')}>
               <div className="flex items-center justify-between gap-1 border-b px-3 text-xs">
                 <div className="flex items-center gap-2">
                   <h2 className="font-semibold">From open</h2>

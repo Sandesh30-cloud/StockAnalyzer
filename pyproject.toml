@@ -1,10 +1,10 @@
 [project]
-name = "stockanalyzer"
+name = "quantara"
 version = "0.1.0"
-description = "StockAnalyzer market research dashboard and local API"
+description = "QUANTARA market research dashboard and local API"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["stock-analysis-backend"]
+dependencies = ["quantara-backend"]
 
 [tool.uv.sources]
-stock-analysis-backend = { path = "backend", editable = true }
+quantara-backend = { path = "backend", editable = true }

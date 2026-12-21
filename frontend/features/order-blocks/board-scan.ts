@@ -3,6 +3,15 @@ import type { Rank, Scan } from './types'
 const minute = 60_000
 const batchSize = 12
 
+// During the first minute there is no completed NSE bar to rank. Leave the
+// independently polled quote strip running and avoid an empty 218-stock scan.
+export function waitingForFirstBar(now: number, symbols: string[]) {
+  const ist = new Date(now + 330 * minute)
+  if (ist.getUTCDay() % 6 === 0 || !symbols.every(symbol => symbol.endsWith('.NS'))) return 0
+  const first = ist.setUTCHours(9, 16, 5, 0) - 330 * minute
+  return now >= first - 65_000 && now < first ? first : 0
+}
+
 // This is a polling schedule, not a claim that the exchange is trading.
 export function nextBoardScan(started: number, finished: number, hasNse: boolean, closed: boolean, failed: boolean) {
   if (failed) return finished + 2 * minute

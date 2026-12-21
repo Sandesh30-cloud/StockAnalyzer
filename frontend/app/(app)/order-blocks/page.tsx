@@ -99,7 +99,8 @@ function Board({ symbols, initial }: { symbols: string[]; initial: string }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {scan.rows.length > 0 && <LastUpdate rows={scan.rows} />}
-          <span role="status">{scan.loading ? `Scanning ${scan.progress} / ${symbols.length}` : `${scan.rows.length} of ${symbols.length} ranked`}</span>
+          <span role="status">{scan.awaitingFirstBar ? 'Waiting for the first close at 09:16 IST' :
+            scan.loading ? `Scanning ${scan.progress} / ${symbols.length}` : `${scan.rows.length} of ${symbols.length} ranked`}</span>
           {scan.loading && <progress className="h-1 w-20 accent-primary" value={scan.progress} max={symbols.length} aria-label="Scan progress" />}
         </div>
         <button disabled={scan.loading} onClick={scan.refresh} aria-label="Refresh board"

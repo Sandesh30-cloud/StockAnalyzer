@@ -4,7 +4,8 @@
   grid-template-areas: "chart" "upList" "upGrid" "downList" "downGrid";
   gap: 10px;
 }
-.chart { grid-area: chart; height: 360px; min-width: 0; }
+.chart { grid-area: chart; height: 360px; min-width: 0; overflow: hidden; }
+.connections { display: none; }
 .upGrid { grid-area: upGrid; }
 .upList { grid-area: upList; }
 .downGrid { grid-area: downGrid; }
@@ -89,4 +90,9 @@
   }
   .shell[data-monitor=true] .desk { height: clamp(730px, calc(100dvh - 336px), 1000px); }
   .chart, .upGrid, .downGrid, .upList, .downList { height: auto; min-height: 0; }
+  .chart, .plot { overflow: visible; }
+  .connections { display: block; }
+  .matrix { gap: 10px; padding-block: 6px; }
+  .column { gap: 6px; }
+  .column[data-dense=true] .tile { padding-block: 1px; font-size: clamp(9px, .73vw, 10.5px); }
 }

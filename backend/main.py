@@ -47,7 +47,7 @@ else:
     from forecast import build_forecast
     from strategies import build_comparison
 
-app = fastapi.FastAPI(title="Stock Analysis API")
+app = fastapi.FastAPI(title="QUANTARA Market Research API")
 market_workers = ThreadPoolExecutor(max_workers=6)
 PROVIDER_ERRORS = (
     YFException,

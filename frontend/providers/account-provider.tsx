@@ -1,5 +1,6 @@
 'use client'
 
+import { STORAGE_NAMESPACE } from '@/lib/brand'
 import { createContext, useCallback, useContext, useEffect } from 'react'
 import useSWR from 'swr'
 import type { Account } from '@/lib/auth/google'
@@ -16,7 +17,7 @@ interface AccountState extends Session {
 }
 
 const AccountContext = createContext<AccountState | null>(null)
-const changeKey = 'stockanalyzer.account-change'
+const changeKey = STORAGE_NAMESPACE + '.account-change'
 
 async function fetchSession(url: string): Promise<Session> {
   const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) })

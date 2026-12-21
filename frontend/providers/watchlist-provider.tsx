@@ -1,10 +1,11 @@
 'use client'
 
+import { STORAGE_NAMESPACE } from '@/lib/brand'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useAccount } from './account-provider'
 
-const STORAGE_KEY = 'stockanalyzer.watchlist'
+const STORAGE_KEY = STORAGE_NAMESPACE + '.watchlist'
 const MAX_STOCKS = 5
 const tickerPattern = /^[\w^][\w.^&=-]{0,31}$/
 

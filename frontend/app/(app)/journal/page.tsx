@@ -1,5 +1,6 @@
 'use client'
 
+import { STORAGE_NAMESPACE } from '@/lib/brand'
 import { useEffect, useState } from 'react'
 import { BookOpenText, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -31,7 +32,7 @@ function read(key: string) {
 export default function JournalPage() {
   const { account, isLoading } = useAccount()
   if (isLoading) return <Skeleton className="h-96 rounded-2xl" />
-  const key = 'stockanalyzer.journal.' + (account?.id ?? 'guest')
+  const key = STORAGE_NAMESPACE + '.journal.' + (account?.id ?? 'guest')
   return <Journal key={key} storageKey={key} guest={!account} />
 }
 

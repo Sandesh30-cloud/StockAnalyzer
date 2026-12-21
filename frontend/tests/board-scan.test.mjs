@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nextBoardScan, scanBatches } from '../features/order-blocks/board-scan.ts'
+import { nextBoardScan, scanBatches, waitingForFirstBar } from '../features/order-blocks/board-scan.ts'
 
 const symbols = Array.from({ length: 218 }, (_, i) => `S${i}.NS`)
 const at = (time, date = '2026-12-18') => Date.parse(`${date}T${time}+05:30`)
+
+test('Opening NSE scans wait for a completed first minute without blocking other markets', () => {
+  for (const time of ['09:15:00', '09:15:58', '09:16:04']) {
+    assert.equal(waitingForFirstBar(at(time), symbols), at('09:16:05'))
+  }
+  assert.equal(waitingForFirstBar(at('09:14:59'), symbols), 0)
+  assert.equal(waitingForFirstBar(at('09:16:05'), symbols), 0)
+  assert.equal(waitingForFirstBar(at('09:15:01', '2026-12-19'), symbols), 0)
+  assert.equal(waitingForFirstBar(at('09:15:01'), ['SBIN.NS', 'AAPL']), 0)
+})
 
 test('Active scans align to the next close with a pause for long-running scans', () => {
   assert.equal(nextBoardScan(at('10:25:05'), at('10:25:30'), true, false, false), at('10:26:05'))

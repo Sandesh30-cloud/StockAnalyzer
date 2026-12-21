@@ -1,5 +1,6 @@
 'use client'
 
+import { APP_NAME } from '@/lib/brand'
 import { ArrowRight, Lightbulb } from 'lucide-react'
 
 import AnimatedContent from '@/components/animations/AnimatedContent'
@@ -45,7 +46,7 @@ export function HeroSection({ selectedCount, onQuickStart }: HeroSectionProps) {
         <AnimatedContent distance={40} duration={0.7} delay={0.15} threshold={0.2}>
           <div className="space-y-4">
             <p className="text-muted-foreground max-w-2xl mx-auto lg:mx-0 text-balance text-base sm:text-lg leading-relaxed">
-              StockAnalyzer turns scattered market information into a guided workflow with
+              {APP_NAME} turns scattered market information into a guided workflow with
               comparison tables, financial breakdowns, holders data, news sentiment, AI-style
               reasoning, and backtesting powered by{' '}
               <ShinyText

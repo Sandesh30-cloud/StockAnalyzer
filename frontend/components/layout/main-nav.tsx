@@ -1,5 +1,6 @@
 'use client'
 
+import { APP_NAME, STORAGE_NAMESPACE } from '@/lib/brand'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -17,7 +18,7 @@ function ThemeSwitch({ compact }: { compact: boolean }) {
     document.documentElement.classList.toggle('dark', next)
     setDark(next)
     try {
-      localStorage.setItem('stockanalyzer.theme', next ? 'dark' : 'light')
+      localStorage.setItem(STORAGE_NAMESPACE + '.theme', next ? 'dark' : 'light')
     } catch {
       // The selected theme still applies for this session.
     }
@@ -49,13 +50,13 @@ function ThemeSwitch({ compact }: { compact: boolean }) {
 
 export function Brand({ compact = false, onClick }: { compact?: boolean; onClick?: () => void }) {
   return (
-    <Link href="/" onClick={onClick} aria-label="StockAnalyzer" className="inline-flex items-center gap-2.5">
+    <Link href="/" onClick={onClick} aria-label={APP_NAME} title={APP_NAME} className="inline-flex items-center gap-2.5">
       <span className="flex h-7 -skew-x-[14deg] items-end gap-[3px] px-1 pb-0.5" aria-hidden>
         <i className="h-3 w-[6px] rounded-[1.5px] bg-[#5265ff]" />
         <i className="h-[19px] w-[6px] rounded-[1.5px] bg-[#7181ff]" />
         <i className="h-[26px] w-[6px] rounded-[1.5px] bg-[#97a3ff]" />
       </span>
-      {!compact && <span className="text-[19px] font-semibold tracking-[-0.045em]">StockAnalyzer</span>}
+      {!compact && <span className="text-[18px] font-bold tracking-[0.085em]">{APP_NAME}</span>}
     </Link>
   )
 }

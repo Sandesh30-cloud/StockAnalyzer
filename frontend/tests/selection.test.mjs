@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { columns, pattern, pricePath, sessionInterest, shortlist, sideRows } from '../features/selection/selection.ts'
+import { connectorPath, tileRoutes } from '../features/selection/connectors.ts'
 
 const make = (symbol, strength, extra = {}) => ({
   symbol, strength, status: 'closed', direction: 'bullish', sector: symbol, gapPct: 0, rangePct: 2,
@@ -19,6 +20,51 @@ test('Every board size through twenty appears once with strongest column on the 
     assert.deepEqual(columns(rows).reverse().flat(), rows)
   }
   assert.deepEqual(columns(Array.from({length:20})).map(col => col.length), [8, 5, 4, 3])
+})
+
+test('Each profile connects at its left midpoint through clear gaps, even during partial scans', () => {
+  const rows = Array.from({ length: 40 }, (_, i) => make('S' + i, 40 - i))
+  for (let count = 0; count <= 20; count++) {
+    const connected = new Set()
+    for (const side of [0, 1]) {
+      const top = -9 + side * 369
+      const bottom = top + 329
+      const boxes = columns(rows.slice(side * 20, side * 20 + count)).map((group, c) => {
+        const left = 402.25 + c * 101.75
+        const step = (bottom - top - 6) / group.length
+        return group.map(({ symbol }, i) => ({
+          symbol, left, right: left + 91.75, top: top + 6 + i * step, bottom: top + (i + 1) * step,
+        }))
+      })
+      const routes = tileRoutes(boxes, top, bottom)
+      assert.equal(routes.length, count)
+      for (const { symbol, via, target } of routes) {
+        connected.add(symbol)
+        const tile = boxes.flat().find(box => box.symbol === symbol)
+        assert.deepEqual(target, { x: tile.left, y: (tile.top + tile.bottom) / 2 })
+        assert.deepEqual(via.at(-1), target)
+        for (let i = 0; i < via.length - 1; i += 2) {
+          const column = boxes[i / 2]
+          assert.equal(via[i].x, column[0].left)
+          assert.equal(via[i + 1].x, column[0].right)
+          assert.equal(via[i].y, via[i + 1].y)
+          assert.ok(via[i].y > top && via[i].y < bottom)
+          assert.ok(column.every(t => via[i].y < t.top || via[i].y > t.bottom))
+        }
+      }
+    }
+    assert.equal(connected.size, count * 2)
+  }
+})
+
+test('A ticker changing slots follows the new tile and the current price bar', () => {
+  const tile = { left: 525, right: 630, top: 8, bottom: 76 }
+  const links = names => tileRoutes([names.map((symbol, i) => ({
+    ...tile, symbol, top: tile.top + 74 * i, bottom: tile.bottom + 74 * i,
+  }))], 2, 156)
+  const path = names => connectorPath({ x: 390, y: 100 }, links(names).find(r => r.symbol === 'ABC').via)
+  assert.match(path(['ABC', 'XYZ']), /^M390 100C.* 525 42$/)
+  assert.match(path(['XYZ', 'ABC']), /^M390 100C.* 525 116$/)
 })
 
 test('Delayed rows, wide gaps and excessive sector concentration cannot enter focus', () => {

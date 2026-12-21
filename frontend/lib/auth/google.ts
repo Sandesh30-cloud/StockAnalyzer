@@ -1,11 +1,12 @@
+import { STORAGE_NAMESPACE } from '../brand.js'
 import { createHash } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTVerifyGetKey } from 'jose'
 
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))
-const issuer = 'stockanalyzer'
+const issuer = STORAGE_NAMESPACE
 export const sessionSeconds = 7 * 24 * 60 * 60
-export const sessionCookie = 'stockanalyzer.session'
-export const challengeCookie = 'stockanalyzer.challenge'
+export const sessionCookie = STORAGE_NAMESPACE + '.session'
+export const challengeCookie = STORAGE_NAMESPACE + '.challenge'
 
 export interface Account {
   id: string

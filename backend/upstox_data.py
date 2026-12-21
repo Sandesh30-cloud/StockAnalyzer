@@ -46,7 +46,7 @@ def _read(path, *, master=False):
     if monotonic() < _cooldown:
         raise LookupError("Upstox rate limit. Retry later.")
     headers = {
-        "User-Agent": "StockAnalyzer/1.0",
+        "User-Agent": "QUANTARA/1.0",
         "Accept": "*/*" if master else "application/json",
     }
     if not master:

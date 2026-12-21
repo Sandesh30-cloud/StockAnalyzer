@@ -82,5 +82,9 @@ export function columns(rows: FlowRow[]) {
     const n = Math.min(4, Math.ceil(rows.length / 3))
     return Array.from({ length: n }, (_, i) => rows.slice(Math.floor(i * rows.length / n), Math.floor((i + 1) * rows.length / n))).reverse()
   }
-  return [rows.slice(12, 20), rows.slice(7, 12), rows.slice(3, 7), rows.slice(0, 3)].filter(items => items.length)
+  // Keep enough gaps on the chart side to route lines while a scan fills up.
+  const count = Math.min(20, rows.length)
+  const second = 3 + Math.min(4, Math.floor((count - 3) / 3))
+  const third = second + Math.min(5, Math.floor((count - second) / 2))
+  return [rows.slice(third, count), rows.slice(second, third), rows.slice(3, second), rows.slice(0, 3)]
 }

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiFetch } from '@/lib/api/client'
 import { endpoints } from '@/lib/api/endpoints'
 import { boardFreshness } from './board-freshness'
-import { nextBoardScan, scanBatches } from './board-scan'
+import { nextBoardScan, scanBatches, waitingForFirstBar } from './board-scan'
 import type { Rank, Scan } from './types'
 
 // Keep the first rankings visible during a refresh. Commit subsequent scans as
@@ -52,6 +52,15 @@ export function useBoard<T extends Rank = Rank>(symbols: string[], flow = false)
       if (pending || document.hidden || disposed) return
       const started = Date.now()
       if (started < blockedUntil) return schedule()
+      const firstBar = waitingForFirstBar(started, list)
+      if (firstBar) {
+        next = firstBar
+        setState(old => ({
+          ...old, rows: [], prior: [], hasScan: false, missing: [], error: '',
+          checkedAt: started, progress: 0, nextRefreshAt: firstBar, lastSuccessAt: 0, loading: false,
+        }))
+        return schedule()
+      }
       clearTimeout(timer)
       pending = new AbortController()
       // Retrying a failed scan must not re-enable its previous active rows.
@@ -103,5 +112,6 @@ export function useBoard<T extends Rank = Rank>(symbols: string[], flow = false)
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
   }, [key, flow])
-  return { ...state, rows, refresh: () => refresh.current() }
+  const awaitingFirstBar = !state.loading && !state.hasScan && !state.error && !!state.nextRefreshAt
+  return { ...state, rows, awaitingFirstBar, refresh: () => refresh.current() }
 }

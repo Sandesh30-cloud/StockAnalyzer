@@ -53,9 +53,7 @@ def analyze_symbol(symbol: str) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Mini AI Market Research Assistant CLI"
-    )
+    parser = argparse.ArgumentParser(description="QUANTARA market research CLI")
     parser.add_argument(
         "symbols", nargs="+", help="Stock symbols such as AAPL MSFT GOOGL"
     )

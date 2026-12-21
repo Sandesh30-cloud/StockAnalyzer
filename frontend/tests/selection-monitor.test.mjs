@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { feedInterval, incoming, nseWindow, quoteState, sessionRows } from '../features/selection/monitor.ts'
+import { feedInterval, incoming, nseWindow, quoteAge, quoteLabel, quoteState, sessionRows } from '../features/selection/monitor.ts'
 import { volumeCrossings, volumeRows } from '../features/selection/selection.ts'
 
 const open = Date.parse('2026-12-18T09:15:00+05:30') / 1000 // Friday
@@ -20,11 +20,20 @@ test('The quote timer wakes at the weekday IST open and slows down after close',
   assert.equal(feedInterval(undefined, open - 20), 21_000)
   assert.equal(feedInterval({ configured: false }, open), 20_000)
   assert.equal(feedInterval({ configured: true }, close - 1), 10_000)
-  assert.equal(feedInterval({ configured: true }, close), 300_000)
+  assert.equal(feedInterval({ configured: true }, close), 20_000)
   for (const weekend of [open + 86400, open + 2 * 86400]) {
     assert.equal(nseWindow(weekend), false)
     assert.equal(feedInterval(undefined, weekend - 10), 300_000)
   }
+})
+
+test('The monitor checks for missing last bars during the closing grace period only', () => {
+  const quotes = Object.fromEntries(['NIFTY', 'BANKNIFTY', 'A', 'B', 'C'].map(key => [key, quote(close)]))
+  assert.equal(feedInterval({ quotes }, close), 300_000)
+  quotes.C = quote(close - 60)
+  assert.equal(feedInterval({ quotes }, close + 120), 20_000)
+  assert.equal(feedInterval({ quotes }, close + 900), 300_000)
+  assert.equal(quoteState(quotes.C, close + 120, false), 'review')
 })
 
 test('Quote states distinguish missing, failed, review, delayed and recent prints', () => {
@@ -36,6 +45,27 @@ test('Quote states distinguish missing, failed, review, delayed and recent print
   }
   assert.equal(quoteState(quote(open - 1), open, false), 'delayed')
   assert.equal(quoteState(quote(now - 90), now, false), 'recent')
+})
+
+test('The quote age uses the observation time and flags future observations', () => {
+  assert.equal(quoteAge(now + 1, now), 'Check time')
+  assert.equal(quoteAge(now - 91, now), '91s ago')
+  assert.equal(quoteAge(now - 930, now), '15m ago')
+  assert.equal(quoteAge(now - 3600, now), '1h ago')
+  assert.equal(quoteAge(now - 86400, now), '1d ago')
+})
+
+test('The quote label identifies the actual source of a faster price', () => {
+  assert.equal(quoteLabel(quote(now)), 'Yahoo quote')
+  assert.equal(quoteLabel(quote(now, 10, { kind: 'close' })), 'Yahoo 1m')
+  assert.equal(quoteLabel(quote(now, 10, { source: 'upstox' })), 'Upstox LTP')
+})
+
+test('Delayed prints cannot become a baseline when the feed recovers', () => {
+  const prior = quote(now - 120, 200)
+  const latest = quote(now - 60, 250)
+  assert.equal(incoming(prior, latest, now, now - 20), null)
+  assert.deepEqual(incoming(prior, latest, now, now - 70), { shares: 50, seconds: 60 })
 })
 
 test('Incoming volume uses the difference between timestamped cumulative share counts', () => {
@@ -58,11 +88,19 @@ test('Resuming after the NSE open hides old NSE picks without changing review da
     row('SBIN.NS', 2, 1, { status: 'closed' }), row('TCS.NS', 2, 1), row('MSFT', 2, 1, { status: 'closed' }),
     row('CIPLA.NS', 2, 1, { through: now + 3 * 86400 }),
   ]
-  assert.equal(sessionRows(rows, close), rows)
+  assert.deepEqual(sessionRows(rows, close).map(r => r.status), ['closed', 'active', 'closed', 'stale'])
   const monday = sessionRows(rows, now + 3 * 86400)
   assert.deepEqual(monday.map(r => r.status), ['stale', 'stale', 'closed', 'active'])
   assert.equal(rows[0].status, 'closed')
   assert.equal(rows[1].status, 'active')
+})
+
+test('Session review never mixes previous and current NSE closes', () => {
+  const friday = row('SBIN.NS', 2, 1, { status: 'closed', through: close })
+  const monday = row('INFY.NS', 2, 1, { status: 'closed', through: close + 3 * 86400 })
+  const weekend = [friday]
+  assert.equal(sessionRows(weekend, close + 2 * 86400), weekend)
+  assert.deepEqual(sessionRows([friday, monday], monday.through + 600).map(r => r.status), ['stale', 'closed'])
 })
 
 test('Five-minute rankings follow recent moves, break ties and preserve the session direction', () => {

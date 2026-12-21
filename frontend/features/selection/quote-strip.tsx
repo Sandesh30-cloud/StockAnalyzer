@@ -9,7 +9,7 @@ import { endpoints } from '@/lib/api/endpoints'
 import { percent } from '@/lib/format/currency'
 import { cn } from '@/lib/utils'
 import { shortSymbol } from '../order-blocks/types'
-import { feedInterval, incoming, nseWindow, quoteState, type Feed } from './monitor'
+import { feedInterval, incoming, nseWindow, quoteAge, quoteState, type Feed } from './monitor'
 
 const indices = ['NIFTY', 'BANKNIFTY']
 const number = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -22,7 +22,7 @@ export function useQuotes(stocks: string[], enabled: boolean) {
   const [pins, setPins] = useState(['RELIANCE.NS', 'SBIN.NS', 'HDFCBANK.NS'])
   const key = enabled ? endpoints.selectionQuotes(pins) : null
   const { data, error, isValidating, mutate } = useSWR<Feed>(key, swrFetcher, {
-    ...marketPolling, refreshInterval: interval, dedupingInterval: 5000,
+    ...marketPolling, refreshInterval: interval, dedupingInterval: 5000, keepPreviousData: true,
   })
   const [history, setHistory] = useState<{ last?: Feed; before?: Feed }>({})
   useEffect(() => {
@@ -61,15 +61,15 @@ export function QuoteStrip({ feed }: { feed: ReturnType<typeof useQuotes> }) {
           const q = data?.quotes[symbol]
           const state = quoteState(q, now, !!error)
           const move = q?.previousClose ? 100 * (q.price / q.previousClose - 1) : null
-          const delta = q && state === 'recent' && incoming(before?.quotes[symbol], q, now)
+          const delta = q && state === 'recent' && incoming(before?.quotes[symbol], q, now, before?.checkedAt)
           const index = i < 2
           const source = q?.source === 'upstox' ? 'Upstox' : 'Yahoo'
           const label = q?.kind === 'close' ? '1m close' : index && q?.source === 'upstox' ? 'Snapshot' : 'Quote'
           return (
-            <div key={i} className={cn('min-w-0 px-3 py-2.5 hover:bg-muted/35 max-[720px]:border-b', i === 4 && 'max-[720px]:col-span-2')}>
-              <div className="flex items-center justify-between gap-1">
+            <div key={i} className={cn('min-w-0 px-2 py-1.5 hover:bg-muted/35 max-[720px]:border-b min-[720px]:px-3 min-[720px]:py-2.5', i === 4 && 'max-[720px]:col-span-2')}>
+              <div className="flex flex-wrap items-center justify-between gap-x-1">
                 {index ? <span className="text-xs font-semibold">{symbol}</span> :
-                  <label className="relative inline-flex min-w-0 items-center gap-1 text-xs font-semibold focus-within:ring-2 focus-within:ring-ring">
+                  <label className="relative inline-flex min-w-0 max-w-full items-center gap-1 text-xs font-semibold focus-within:ring-2 focus-within:ring-ring">
                     <span className="truncate">{shortSymbol(symbol)}</span><ChevronDown size={13} className="shrink-0 text-muted-foreground" />
                     <select aria-label={'Track F&O stock ' + (i - 1)} value={symbol}
                       className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={event => {
@@ -79,8 +79,9 @@ export function QuoteStrip({ feed }: { feed: ReturnType<typeof useQuotes> }) {
                       {stocks.map(name => <option key={name} value={name} disabled={name !== symbol && pins.includes(name)}>{shortSymbol(name)}</option>)}
                     </select>
                   </label>}
-                {q && <span className={cn('shrink-0 text-[10px] text-muted-foreground', (state === 'delayed' || state === 'failed') && 'text-warning')}>
+                {q && <span title={source} className={cn('shrink-0 text-[10px] text-muted-foreground', (state === 'delayed' || state === 'failed') && 'text-warning')}>
                   {state === 'failed' ? 'Paused' : state === 'delayed' ? 'Delayed' : source}
+                  {monitoring && <span> · {quoteAge(q.asOf, now)}</span>}
                 </span>}
               </div>
               <Link href={'/intraday?symbol=' + encodeURIComponent(symbol)} className="block rounded-sm hover:text-primary"
@@ -109,7 +110,7 @@ export function QuoteStrip({ feed }: { feed: ReturnType<typeof useQuotes> }) {
           <Activity size={13} className={cn(!error && monitoring && 'text-primary')} />
           <span className="font-medium text-foreground">{error ? 'Quote refresh failed' : !data ? 'Checking NSE quotes' :
             monitoring ? 'Quote checks every ' + interval(data) / 1000 + 's' : 'NSE session review'}</span>
-          <span>IST · Change vs prior close · {broker ? 'Upstox and public quotes' : 'Yahoo Finance may lag'}</span>
+          <span>IST · Change vs prior close · {broker ? broker + ' Upstox snapshots' : 'Yahoo Finance may lag'}</span>
           {data?.notice && <span className="text-warning">{data.notice}</span>}
         </div>
         <button className="inline-flex items-center gap-1.5 hover:text-foreground" onClick={() => void mutate()}

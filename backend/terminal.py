@@ -49,7 +49,8 @@ def _history(symbol, session):
 
 def _expiry(symbol, value, now):
     if value is None:
-        return now + 30
+        # A missing first candle must not hide the next completed minute.
+        return now + min(30, 61 - pd.Timestamp.now(tz="UTC").second)
     row, _ = value
     # Recheck more frequently on weekdays so an overnight cache does not
     # hide today's opening bars.
@@ -118,6 +119,10 @@ def _scan(symbol, vendor):
                     rank["status"] = "stale"
             elif last.hour == 15 and last.minute == 30:
                 rank["status"] = "closed"
+            elif local.weekday() < 5 and local.hour * 60 + local.minute >= 930:
+                # A provider can mark the session ended before the final
+                # candle arrives. Don't rank an earlier minute as the close.
+                rank["status"] = "stale"
         # Chart and rank share exactly the same source. Never fill a missing minute.
         closed = frame.loc[
             frame.index < pd.Timestamp(rank["through"], unit="s", tz="UTC")
