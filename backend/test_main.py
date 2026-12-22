@@ -5,11 +5,26 @@ from unittest.mock import patch
 
 import pandas as pd
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 if __package__:
     from . import main
 else:
     import main
+
+
+class ApiRoutingTests(unittest.TestCase):
+    def test_local_and_vercel_paths(self):
+        with TestClient(main.app) as client:
+            for prefix in ("", "/api"):
+                with self.subTest(prefix=prefix):
+                    health = client.get(f"{prefix}/health")
+                    self.assertEqual(health.status_code, 200)
+                    self.assertEqual(health.json(), {"status": "ok"})
+                    universe = client.get(f"{prefix}/order-blocks/universe")
+                    self.assertEqual(universe.status_code, 200)
+                    self.assertTrue(universe.json()["nse"])
+            self.assertEqual(client.get("/api/api/health").status_code, 404)
 
 
 class IpoTests(unittest.TestCase):

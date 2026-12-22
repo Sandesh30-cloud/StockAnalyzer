@@ -47,7 +47,8 @@ else:
     from forecast import build_forecast
     from strategies import build_comparison
 
-app = fastapi.FastAPI(title="QUANTARA Market Research API")
+# Vercel forwards the full /api path. The local Next.js proxy strips that prefix.
+app = fastapi.FastAPI(title="QUANTARA Market Research API", root_path="/api")
 market_workers = ThreadPoolExecutor(max_workers=6)
 PROVIDER_ERRORS = (
     YFException,
