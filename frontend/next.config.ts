@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   },
   devIndicators: false,
   async rewrites() {
+    // Vercel Services routes /api directly to FastAPI at the project root.
+    if (process.env.VERCEL === '1') return []
     return [
       {
         source: '/api/:path*',
